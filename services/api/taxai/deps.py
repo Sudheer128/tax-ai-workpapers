@@ -71,7 +71,7 @@ def load_session(db: Session, request: Request, require_mfa: bool = True) -> Aut
     return s
 
 
-def ctx(request: Request, db: Session = Depends(get_db)) -> Ctx:
+def ctx(request: Request, db: Session = Depends(get_db, scope="function")) -> Ctx:
     s = load_session(db, request)
     if not s.firm_id:
         raise HTTPException(400, "no firm selected")

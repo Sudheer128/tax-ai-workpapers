@@ -28,7 +28,7 @@ docs/                      plans, contracts, decisions, open items
 Create `services/api/taxai/<module>/` with any of:
 - `models.py`: SQLAlchemy models on `taxai.models.Base`. Use helpers `pk()`, `firm_fk()`, `created()`.
   **Any table with `firm_id` automatically gets row-level security.** Never add tenant tables without `firm_id`.
-- `api.py`: `router = APIRouter(tags=[...])`, mounted at `/v1`. Use `c: Ctx = Depends(ctx)` and
+- `api.py`: `router = APIRouter(tags=[...])`, mounted at `/v1`. Use `c: Ctx = Depends(ctx)` (raw DB access: `Depends(get_db, scope="function")` so the commit happens BEFORE the response is sent) and
   `c.require("write" | "review" | "approve" | "admin")`. Use `taxai.tenancy.service.get_engagement(c, id)` to load
   engagements (it enforces client-role scoping). Return plain dicts with string ids and ISO dates.
 - `jobs.py`: `@taxai.jobs.handler("kind")` functions `(db, firm_id, payload)`. **Must be idempotent**:

@@ -80,7 +80,7 @@ def _firm_requires_mfa(db: Session, firm_id: uuid.UUID | None) -> bool:
 
 
 @router.post("/signup")
-def signup(body: SignupIn, response: Response, db: Session = Depends(get_db)):
+def signup(body: SignupIn, response: Response, db: Session = Depends(get_db, scope="function")):
     if db.scalar(select(User).where(User.email == body.email.lower())):
         raise HTTPException(409, "email already registered")
     user = User(email=body.email.lower(), name=body.name, password_hash=hash_password(body.password))
@@ -96,7 +96,7 @@ def signup(body: SignupIn, response: Response, db: Session = Depends(get_db)):
 
 
 @router.post("/login")
-def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
+def login(body: LoginIn, response: Response, db: Session = Depends(get_db, scope="function")):
     email = body.email.lower()
     recent = [t for t in _failures[email] if t > time.time() - 900]
     _failures[email] = recent
@@ -116,7 +116,7 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)):
 
 
 @router.post("/mfa/setup")
-def mfa_setup(request: Request, db: Session = Depends(get_db)):
+def mfa_setup(request: Request, db: Session = Depends(get_db, scope="function")):
     s = load_session(db, request, require_mfa=False)
     user = db.get(User, s.user_id)
     if user.mfa_enabled:
@@ -127,7 +127,7 @@ def mfa_setup(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/mfa/enable")
-def mfa_enable(body: CodeIn, request: Request, db: Session = Depends(get_db)):
+def mfa_enable(body: CodeIn, request: Request, db: Session = Depends(get_db, scope="function")):
     s = load_session(db, request, require_mfa=False)
     user = db.get(User, s.user_id)
     if not user.mfa_secret_enc or not verify_totp(decrypt_str(user.mfa_secret_enc), body.code):
@@ -141,7 +141,7 @@ def mfa_enable(body: CodeIn, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/mfa/verify")
-def mfa_verify(body: CodeIn, request: Request, db: Session = Depends(get_db)):
+def mfa_verify(body: CodeIn, request: Request, db: Session = Depends(get_db, scope="function")):
     s = load_session(db, request, require_mfa=False)
     user = db.get(User, s.user_id)
     if not user.mfa_enabled or not verify_totp(decrypt_str(user.mfa_secret_enc), body.code):
@@ -151,7 +151,7 @@ def mfa_verify(body: CodeIn, request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+def logout(request: Request, response: Response, db: Session = Depends(get_db, scope="function")):
     s = load_session(db, request, require_mfa=False)
     s.revoked = True
     response.delete_cookie(SESSION_COOKIE)
@@ -174,7 +174,7 @@ def me(c: Ctx = Depends(ctx)):
 
 
 @router.post("/switch-firm/{firm_id}")
-def switch_firm(firm_id: uuid.UUID, request: Request, db: Session = Depends(get_db)):
+def switch_firm(firm_id: uuid.UUID, request: Request, db: Session = Depends(get_db, scope="function")):
     s = load_session(db, request)
     set_context(db, None, s.user_id)
     if not db.scalar(select(Membership).where(Membership.user_id == s.user_id, Membership.firm_id == firm_id)):
@@ -201,7 +201,7 @@ def invite(body: InviteIn, c: Ctx = Depends(ctx)):
 
 
 @router.post("/accept-invite")
-def accept_invite(body: AcceptIn, response: Response, db: Session = Depends(get_db)):
+def accept_invite(body: AcceptIn, response: Response, db: Session = Depends(get_db, scope="function")):
     # Invitation lookup is by unguessable token (narrow SECURITY DEFINER function);
     # tenant context is set once the firm is known.
     inv_firm = db.execute(text("select firm_id from invitation_lookup(:h)"), {"h": token_hash(body.token)}).scalar()
