@@ -44,6 +44,8 @@ def _seed(app):
         _field(db, fid, d2, "employer_tan", "confirmed", text="BAD-TAN")              # invalid
         _field(db, fid, d2, "tds_salary", "confirmed", paise=100000)
         _field(db, fid, d2, "deduction_80d", "confirmed", paise=2500000)
+        for d in (d1, d2, d3):  # fixture documents stand for verified sources
+            db.get(Document, d).status = "ready"
         db.get(Document, d4).status = "needs_review"
         base = dict(firm_id=fid, engagement_id=eid, source_kind="26as", parser_version="t-1", direction="cr", page_no=1)
         db.add(Transaction(document_id=d3, row_index=1, amount_paise=5000000, tax_paise=500000, tax_id="MUMB54321C",

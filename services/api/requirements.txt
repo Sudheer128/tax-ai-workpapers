@@ -22,3 +22,5 @@ boto3
 faker
 pytest
 dnspython
+numpy
+pillow
