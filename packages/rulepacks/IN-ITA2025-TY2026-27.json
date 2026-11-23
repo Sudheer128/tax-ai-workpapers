@@ -1,0 +1,298 @@
+{
+  "code": "IN-ITA2025-TY2026-27",
+  "jurisdiction": "IN",
+  "version": "0.1.0",
+  "status": "draft",
+  "approval": {
+    "required": true,
+    "approved_by": null,
+    "note": "SME approval required (R-01). Tolerances, keys and section mappings are engineering defaults and must be reviewed by a CA / tax SME before release. The ITA 2025 section mapping (1961 -> 2025) is unverified."
+  },
+  "severity": {
+    "critical_paise": 100000000,
+    "high_paise": 10000000,
+    "medium_paise": 1000000
+  },
+  "tax_law": "ITA2025",
+  "tax_year": "2026-27",
+  "applies_to": [
+    "2026-27"
+  ],
+  "period": {
+    "start": "2026-04-01",
+    "end": "2027-03-31"
+  },
+  "kinds": {
+    "bank_vs_books": {
+      "label": "Bank statement vs books (F-022)",
+      "legs": [
+        {
+          "name": "bank_vs_books",
+          "left": [
+            "bank"
+          ],
+          "right": [
+            "ledger"
+          ],
+          "left_label": "bank statement",
+          "right_label": "books",
+          "description": "Bank credit (deposit) = books debit to the bank account, hence direction 'opposite'.",
+          "direction": "opposite",
+          "amount_tolerance_paise": 0,
+          "date_window_days": 3,
+          "key_fields": [],
+          "mismatch_keys": [
+            "reference"
+          ],
+          "mismatch_date_window_days": 10,
+          "missing_left_kind": "missing_in_books",
+          "missing_right_kind": "missing_in_bank",
+          "mismatch_kind": "amount_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "ais_vs_books": {
+      "label": "AIS / TIS vs books (F-020)",
+      "legs": [
+        {
+          "name": "ais_vs_books",
+          "left": [
+            "ais",
+            "tis"
+          ],
+          "right": [
+            "ledger"
+          ],
+          "left_label": "AIS/TIS",
+          "right_label": "books",
+          "description": "AIS reported values (interest, dividend, SFT) vs books income entries; totals by information code / section.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": 7,
+          "key_fields": [],
+          "mismatch_keys": [
+            "tax_id",
+            "section"
+          ],
+          "mismatch_date_window_days": 31,
+          "group_by": [
+            "section"
+          ],
+          "missing_left_kind": "missing_in_books",
+          "missing_right_kind": "missing_in_ais",
+          "mismatch_kind": "amount_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "26as_vs_books": {
+      "label": "Form 26AS (TDS) vs books (F-021)",
+      "legs": [
+        {
+          "name": "26as_vs_books",
+          "left": [
+            "26as"
+          ],
+          "right": [
+            "ledger"
+          ],
+          "left_label": "Form 26AS",
+          "right_label": "books",
+          "description": "TDS compared by deductor TAN + section + FY quarter: amount paid/credited and tax deducted, aggregated per TAN/section/quarter on both sides. Income-tax Act, 2025: legacy 1961 section codes are mapped onto the consolidated TDS provisions (392 salary, 393 other payments) so either numbering compares equal. Mapping is DRAFT; SME to confirm sub-clause granularity.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [
+            "tax_id",
+            "section"
+          ],
+          "period": "quarter",
+          "aggregate_by": [
+            "tax_id",
+            "section",
+            "period"
+          ],
+          "mismatch_keys": [
+            "tax_id",
+            "section"
+          ],
+          "group_by": [
+            "tax_id",
+            "section"
+          ],
+          "section_aliases": {
+            "192": "392",
+            "192A": "392",
+            "194": "393",
+            "194A": "393",
+            "194C": "393",
+            "194H": "393",
+            "194I": "393",
+            "194IA": "393",
+            "194IB": "393",
+            "194J": "393",
+            "194M": "393",
+            "194O": "393",
+            "194Q": "393",
+            "194R": "393",
+            "194S": "393",
+            "195": "393"
+          },
+          "missing_left_kind": "missing_in_books",
+          "missing_right_kind": "missing_in_26as",
+          "mismatch_kind": "tds_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "form16_vs_26as": {
+      "label": "Form 16 vs Form 26AS (F-021)",
+      "legs": [
+        {
+          "name": "form16_vs_26as",
+          "left": [
+            "26as"
+          ],
+          "right": [
+            "form16"
+          ],
+          "left_label": "Form 26AS",
+          "right_label": "Form 16",
+          "description": "Salary TDS: Form 16 Part A quarterly figures vs 26AS by employer TAN + section + quarter.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [
+            "tax_id",
+            "section"
+          ],
+          "period": "quarter",
+          "aggregate_by": [
+            "tax_id",
+            "section",
+            "period"
+          ],
+          "mismatch_keys": [
+            "tax_id",
+            "section"
+          ],
+          "group_by": [
+            "tax_id",
+            "section"
+          ],
+          "section_aliases": {
+            "192": "392",
+            "192A": "392",
+            "194": "393",
+            "194A": "393",
+            "194C": "393",
+            "194H": "393",
+            "194I": "393",
+            "194IA": "393",
+            "194IB": "393",
+            "194J": "393",
+            "194M": "393",
+            "194O": "393",
+            "194Q": "393",
+            "194R": "393",
+            "194S": "393",
+            "195": "393"
+          },
+          "left_filter": {
+            "section_in": [
+              "392"
+            ]
+          },
+          "missing_left_kind": "missing_in_form16",
+          "missing_right_kind": "missing_in_26as",
+          "mismatch_kind": "tds_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "gstr2b_vs_books": {
+      "label": "GSTR-2B vs purchase register vs invoices (F-028)",
+      "legs": [
+        {
+          "name": "gstr2b_vs_purchase",
+          "left": [
+            "gstr2b"
+          ],
+          "right": [
+            "purchase"
+          ],
+          "left_label": "GSTR-2B",
+          "right_label": "purchase register",
+          "description": "Supplier GSTIN + normalised invoice number; taxable value and total tax within tolerance; tax period (month) must agree.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [
+            "tax_id",
+            "reference"
+          ],
+          "reference_normalizer": "invoice",
+          "period": "month",
+          "mismatch_keys": [
+            "tax_id",
+            "reference"
+          ],
+          "group_by": [
+            "tax_id"
+          ],
+          "missing_left_kind": "missing_in_books",
+          "missing_right_kind": "missing_in_2b",
+          "mismatch_kind": "partial_match",
+          "period_mismatch_kind": "period_mismatch",
+          "similarity_min": 70,
+          "max_candidates": 5
+        },
+        {
+          "name": "invoice_vs_purchase",
+          "left": [
+            "invoice"
+          ],
+          "right": [
+            "purchase"
+          ],
+          "optional": true,
+          "left_label": "invoice",
+          "right_label": "purchase register",
+          "description": "Runs only when invoices are uploaded: each invoice should be in the purchase register with the same value, tax and period.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [
+            "tax_id",
+            "reference"
+          ],
+          "reference_normalizer": "invoice",
+          "period": "month",
+          "mismatch_keys": [
+            "tax_id",
+            "reference"
+          ],
+          "missing_left_kind": "invoice_not_in_books",
+          "missing_right_kind": "invoice_not_uploaded",
+          "mismatch_kind": "invoice_value_mismatch",
+          "period_mismatch_kind": "invoice_period_mismatch",
+          "similarity_min": 70,
+          "max_candidates": 5
+        }
+      ]
+    }
+  }
+}

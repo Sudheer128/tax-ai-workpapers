@@ -1,0 +1,332 @@
+"""Reconciliation runs and the exceptions workflow (F-019..F-022, F-024, F-028).
+
+run_reconciliation(db, firm_id, engagement_id, kind, actor_id) -> ReconRun
+
+- Loads non-superseded transactions for the kind's legs (rows from duplicate/rejected documents are skipped).
+- Runs the pure engine per leg with the rule pack chosen by the engagement's tax law + financial year.
+- Stores ReconRun + Match rows; upserts ReconException rows by `stable_key`, so an exception that persists
+  across reruns keeps its id, status, disposition, assignee and due date (T-004). Exceptions that no longer
+  occur become `obsolete` (their prior status is kept in the detail row and restored if they reappear).
+"""
+import hashlib
+import json
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import select, text
+from sqlalchemy.orm import Session
+
+from taxai import audit
+from taxai.hooks import fire
+from taxai.models import Document, Engagement, Match, ReconException, ReconRun, Transaction
+from taxai.recon import engine, rulepacks
+from taxai.recon.models import ReconDetail
+
+SKIP_DOC_STATUSES = ("duplicate", "rejected")
+OPEN_STATUSES = ("open",)
+
+
+def txn_row(t: Transaction, period_field: str = "tax_period") -> dict:
+    extra = t.extra or {}
+    return {
+        "id": str(t.id), "date": t.txn_date, "amount_paise": t.amount_paise, "direction": t.direction,
+        "reference": t.reference, "description": t.description or "", "counterparty": t.counterparty,
+        "tax_id": t.tax_id, "section": t.section, "tax_paise": t.tax_paise,
+        "period": extra.get(period_field) or extra.get("period"),
+        "evidence": {"document_id": str(t.document_id), "page_no": t.page_no, "bbox": t.bbox,
+                     "row_index": t.row_index, "source_kind": t.source_kind, "parser_version": t.parser_version},
+    }
+
+
+def load_transactions(db: Session, engagement_id: uuid.UUID, source_kinds: list[str]) -> list[Transaction]:
+    q = (select(Transaction).join(Document, Document.id == Transaction.document_id)
+         .where(Transaction.engagement_id == engagement_id, Transaction.source_kind.in_(source_kinds),
+                Transaction.superseded.is_(False), Document.status.not_in(SKIP_DOC_STATUSES))
+         .order_by(Transaction.document_id, Transaction.row_index))
+    return list(db.scalars(q))
+
+
+def _exceptions_for_kind(db: Session, engagement_id: uuid.UUID, kind: str) -> list[ReconException]:
+    return list(db.scalars(
+        select(ReconException).join(ReconRun, ReconRun.id == ReconException.run_id)
+        .where(ReconException.engagement_id == engagement_id, ReconRun.kind == kind)
+        .order_by(ReconException.created_at)))
+
+
+def _detail(db: Session, ref_type: str, ref_id: uuid.UUID) -> ReconDetail | None:
+    return db.scalar(select(ReconDetail).where(ReconDetail.ref_type == ref_type, ReconDetail.ref_id == ref_id))
+
+
+def run_reconciliation(db: Session, firm_id: uuid.UUID, engagement_id: uuid.UUID, kind: str,
+                       actor_id: uuid.UUID | None) -> ReconRun:
+    if kind not in rulepacks.KINDS:
+        raise HTTPException(422, f"kind must be one of {', '.join(rulepacks.KINDS)}")
+    eng = db.get(Engagement, engagement_id)
+    if eng is None or eng.firm_id != firm_id:
+        raise HTTPException(404, "engagement not found")
+    # One run at a time per engagement+kind, so concurrent reruns cannot duplicate exceptions.
+    db.execute(text("select pg_advisory_xact_lock(hashtext(:k))"), {"k": f"recon:{engagement_id}:{kind}"})
+    pack = rulepacks.for_engagement(db, eng)
+    cfg = pack.content["kinds"].get(kind)
+    if cfg is None:
+        raise HTTPException(422, f"rule pack {pack.code}@{pack.version} has no rules for '{kind}'")
+
+    leg_results = []
+    for leg in cfg["legs"]:
+        rules = rulepacks.leg_rules(pack.content, leg)
+        left = load_transactions(db, engagement_id, leg["left"])
+        right = load_transactions(db, engagement_id, leg["right"])
+        if leg.get("optional") and not left:
+            continue
+        res = engine.match([txn_row(t) for t in left], [txn_row(t) for t in right], rules)
+        leg_results.append((leg, res))
+
+    input_hash = hashlib.sha256(json.dumps(
+        {"pack": f"{pack.code}@{pack.version}", "kind": kind, "engine": engine.ENGINE_VERSION,
+         "legs": [[leg["name"], r.input_hash] for leg, r in leg_results]}, sort_keys=True).encode()).hexdigest()
+    run = ReconRun(firm_id=firm_id, engagement_id=engagement_id, kind=kind, rule_pack=f"{pack.code}@{pack.version}",
+                   engine_version=engine.ENGINE_VERSION, input_hash=input_hash, created_by=actor_id,
+                   params={"rule_pack_code": pack.code, "rule_pack_version": pack.version,
+                           "rule_pack_status": pack.status, "tax_law": eng.tax_law,
+                           "financial_year": eng.financial_year,
+                           "legs": [{"name": leg["name"], "left": leg["left"], "right": leg["right"],
+                                     "rules": r.rules} for leg, r in leg_results]})
+    db.add(run)
+    db.flush()
+
+    for leg, res in leg_results:
+        for m in res.matches:
+            row = Match(firm_id=firm_id, run_id=run.id, left_txn_id=uuid.UUID(m.left_id),
+                        right_txn_id=uuid.UUID(m.right_id), match_type=m.match_type, diff_paise=m.diff_paise,
+                        date_diff_days=m.date_diff_days)
+            db.add(row)
+            db.flush()
+            db.add(ReconDetail(firm_id=firm_id, run_id=run.id, ref_type="match", ref_id=row.id, leg=leg["name"],
+                               explanation=m.explanation,
+                               data={"tax_diff_paise": m.tax_diff_paise, "left_members": m.left_members,
+                                     "right_members": m.right_members}))
+
+    existing: dict[str, ReconException] = {}
+    for e in _exceptions_for_kind(db, engagement_id, kind):
+        existing[e.stable_key] = e  # later rows win (ordered by created_at)
+    seen: set[str] = set()
+    for leg, res in leg_results:
+        for x in res.exceptions:
+            seen.add(x.stable_key)
+            exc = existing.get(x.stable_key)
+            fields = dict(run_id=run.id, kind=x.kind, severity=x.severity, amount_paise=x.amount_paise,
+                          left_txn_id=uuid.UUID(x.left_id) if x.left_id else None,
+                          right_txn_id=uuid.UUID(x.right_id) if x.right_id else None, candidates=x.candidates)
+            if exc is None:
+                exc = ReconException(firm_id=firm_id, engagement_id=engagement_id, stable_key=x.stable_key,
+                                     status="open", **fields)
+                db.add(exc)
+                db.flush()
+                det = ReconDetail(firm_id=firm_id, ref_type="exception", ref_id=exc.id, data={})
+                db.add(det)
+            else:
+                for k, v in fields.items():
+                    setattr(exc, k, v)
+                det = _detail(db, "exception", exc.id) or ReconDetail(firm_id=firm_id, ref_type="exception",
+                                                                      ref_id=exc.id, data={})
+                if det.id is None:
+                    db.add(det)
+                if exc.status == "obsolete":
+                    exc.status = (det.data or {}).get("status_before_obsolete", "open")
+                    audit.record(db, firm_id, actor_id, "exception.reappeared", "exception", exc.id,
+                                 before={"status": "obsolete"}, after={"status": exc.status}, run_id=run.id)
+            keep = {k: v for k, v in (det.data or {}).items() if k in ("manual_match_id",)}
+            det.run_id, det.leg, det.explanation = run.id, leg["name"], x.explanation
+            det.data = {**x.details, **keep}
+            if keep.get("manual_match_id"):  # a reviewer's manual match follows its exception into the new run
+                mm = db.get(Match, uuid.UUID(keep["manual_match_id"]))
+                if mm is not None:
+                    mm.run_id = run.id
+                    md = _detail(db, "match", mm.id)
+                    if md is not None:
+                        md.run_id = run.id
+    for key, exc in existing.items():
+        if key not in seen and exc.status != "obsolete":
+            det = _detail(db, "exception", exc.id)
+            if det is not None:
+                det.data = {**(det.data or {}), "status_before_obsolete": exc.status}
+            audit.record(db, firm_id, actor_id, "exception.obsoleted", "exception", exc.id,
+                         before={"status": exc.status}, after={"status": "obsolete"}, run_id=run.id)
+            exc.status = "obsolete"
+    db.flush()
+
+    run.summary = _summary(db, run, pack, leg_results)
+    audit.record(db, firm_id, actor_id, "recon.run", "recon_run", run.id,
+                 after={"kind": kind, "rule_pack": run.rule_pack, "engine_version": run.engine_version,
+                        "input_hash": input_hash, "matched": run.summary["matched"],
+                        "exceptions": run.summary["exceptions"]})
+    fire("recon_completed", db, run)
+    return run
+
+
+def _summary(db: Session, run: ReconRun, pack, leg_results) -> dict:
+    statuses = {"open": 0, "resolved": 0, "waived": 0}
+    for e in db.scalars(select(ReconException).where(ReconException.run_id == run.id)):
+        statuses[e.status] = statuses.get(e.status, 0) + 1
+    by_kind: dict[str, dict] = {}
+    totals = {"left_paise": 0, "right_paise": 0, "matched_left_paise": 0, "matched_right_paise": 0,
+              "unmatched_left_paise": 0, "unmatched_right_paise": 0, "difference_paise": 0,
+              "exception_amount_paise": 0}
+    legs = {}
+    for leg, res in leg_results:
+        s = res.summary
+        legs[leg["name"]] = {**s, "left_label": res.rules["left_label"], "right_label": res.rules["right_label"],
+                             "input_hash": res.input_hash}
+        for k, v in s["exceptions_by_kind"].items():
+            d = by_kind.setdefault(k, {"count": 0, "amount_paise": 0})
+            d["count"] += v["count"]
+            d["amount_paise"] += v["amount_paise"]
+        totals["left_paise"] += s["left"]["total_paise"]
+        totals["right_paise"] += s["right"]["total_paise"]
+        totals["matched_left_paise"] += s["left"]["matched_paise"]
+        totals["matched_right_paise"] += s["right"]["matched_paise"]
+        totals["unmatched_left_paise"] += s["left"]["unmatched_paise"]
+        totals["unmatched_right_paise"] += s["right"]["unmatched_paise"]
+        totals["difference_paise"] += s["difference_paise"]
+        totals["exception_amount_paise"] += s["exception_amount_paise"]
+    manual = len(list(db.scalars(select(Match.id).where(Match.run_id == run.id, Match.match_type == "manual"))))
+    return {
+        "matched": sum(r.summary["matched"] for _, r in leg_results),
+        "matched_manual": manual,
+        "matched_exact": sum(r.summary["matched_exact"] for _, r in leg_results),
+        "matched_tolerance": sum(r.summary["matched_tolerance"] for _, r in leg_results),
+        "exceptions": sum(r.summary["exceptions"] for _, r in leg_results),
+        "exceptions_open": statuses.get("open", 0), "exceptions_resolved": statuses.get("resolved", 0),
+        "exceptions_waived": statuses.get("waived", 0),
+        "exceptions_by_kind": dict(sorted(by_kind.items())),
+        "totals": totals, "legs": legs,
+        "rule_pack_status": pack.status,
+        "sme_approval_required": pack.status != "approved",
+        "approval_note": (pack.content.get("approval") or {}).get("note"),
+    }
+
+
+# ---------------------------------------------------------------- exception workflow
+
+DISPOSITIONS = {
+    "manual_match": "Matched manually to a specific counterpart row",
+    "timing_difference": "Timing difference; expected to clear in a later period",
+    "books_adjusted": "Books corrected / adjusting entry passed",
+    "source_error": "Error in the source statement or return; follow-up raised",
+    "accepted_difference": "Difference accepted as immaterial or explained",
+    "duplicate_entry": "Duplicate entry identified",
+    "not_applicable": "Not applicable to this engagement",
+    "other": "Other (explained in reason)",
+}
+
+
+def _now():
+    return datetime.now(timezone.utc)
+
+
+def _snap(e: ReconException) -> dict:
+    return {"status": e.status, "disposition": e.disposition, "reason": e.reason,
+            "assignee_id": e.assignee_id, "due_date": e.due_date.isoformat() if e.due_date else None}
+
+
+def _require_reason(reason: str | None) -> str:
+    r = (reason or "").strip()
+    if len(r) < 3:
+        raise HTTPException(422, "a reason is required")
+    return r
+
+
+def resolve(db: Session, firm_id: uuid.UUID, actor_id: uuid.UUID, exc: ReconException, disposition: str,
+            reason: str, match_txn_id: uuid.UUID | None = None) -> ReconException:
+    """Resolve with a recorded disposition and mandatory reason (F-024); optional manual match."""
+    if exc.status != "open":
+        raise HTTPException(409, f"exception is {exc.status}; reopen it first" if exc.status != "obsolete"
+                            else "exception no longer occurs in the latest run")
+    if disposition not in DISPOSITIONS:
+        raise HTTPException(422, f"disposition must be one of {', '.join(sorted(DISPOSITIONS))}")
+    reason = _require_reason(reason)
+    before = _snap(exc)
+    det = _detail(db, "exception", exc.id)
+    if disposition == "manual_match" and match_txn_id is None:
+        raise HTTPException(422, "manual_match requires match_txn_id")
+    if match_txn_id is not None:
+        if disposition != "manual_match":
+            raise HTTPException(422, "match_txn_id is only allowed with disposition manual_match")
+        m = _manual_match(db, firm_id, exc, match_txn_id)
+        if det is not None:
+            det.data = {**(det.data or {}), "manual_match_id": str(m.id)}
+    exc.status, exc.disposition, exc.reason = "resolved", disposition, reason
+    exc.resolved_by, exc.resolved_at = actor_id, _now()
+    audit.record(db, firm_id, actor_id, "exception.resolved", "exception", exc.id, before=before,
+                 after={**_snap(exc), "match_txn_id": str(match_txn_id) if match_txn_id else None})
+    fire("exception_resolved", db, exc)
+    return exc
+
+
+def _manual_match(db: Session, firm_id: uuid.UUID, exc: ReconException, txn_id: uuid.UUID) -> Match:
+    own_id = exc.left_txn_id or exc.right_txn_id
+    own = db.get(Transaction, own_id) if own_id else None
+    other = db.get(Transaction, txn_id)
+    if other is None or other.engagement_id != exc.engagement_id:
+        raise HTTPException(422, "match_txn_id is not a transaction of this engagement")
+    if other.superseded:
+        raise HTTPException(422, "cannot match a superseded transaction")
+    run = db.get(ReconRun, exc.run_id)
+    legs = {leg["name"]: leg for leg in (run.params or {}).get("legs", [])}
+    det = _detail(db, "exception", exc.id)
+    leg = legs.get(det.leg) if det else None
+    if exc.left_txn_id:  # our row is on the left -> counterpart must come from the right side
+        allowed = leg["right"] if leg else None
+        left, right = exc.left_txn_id, other.id
+    else:
+        allowed = leg["left"] if leg else None
+        left, right = other.id, exc.right_txn_id
+    if allowed is not None and other.source_kind not in allowed:
+        raise HTTPException(422, f"match_txn_id must be a {'/'.join(allowed)} row")
+    if own is not None and own.id == other.id:
+        raise HTTPException(422, "cannot match a row to itself")
+    lt, rt = db.get(Transaction, left), db.get(Transaction, right)
+    dd = (rt.txn_date - lt.txn_date).days if lt.txn_date and rt.txn_date else 0
+    m = Match(firm_id=firm_id, run_id=exc.run_id, left_txn_id=left, right_txn_id=right, match_type="manual",
+              diff_paise=lt.amount_paise - rt.amount_paise, date_diff_days=dd)
+    db.add(m)
+    db.flush()
+    db.add(ReconDetail(firm_id=firm_id, run_id=exc.run_id, ref_type="match", ref_id=m.id,
+                       leg=det.leg if det else "", explanation="Manual match recorded by reviewer.",
+                       data={"exception_id": str(exc.id)}))
+    return m
+
+
+def waive(db: Session, firm_id: uuid.UUID, actor_id: uuid.UUID, exc: ReconException, reason: str) -> ReconException:
+    if exc.status != "open":
+        raise HTTPException(409, f"exception is {exc.status}")
+    reason = _require_reason(reason)
+    before = _snap(exc)
+    exc.status, exc.disposition, exc.reason = "waived", "waived", reason
+    exc.resolved_by, exc.resolved_at = actor_id, _now()
+    audit.record(db, firm_id, actor_id, "exception.waived", "exception", exc.id, before=before, after=_snap(exc))
+    fire("exception_resolved", db, exc)
+    return exc
+
+
+def reopen(db: Session, firm_id: uuid.UUID, actor_id: uuid.UUID, exc: ReconException,
+           reason: str | None = None) -> ReconException:
+    if exc.status not in ("resolved", "waived"):
+        raise HTTPException(409, f"exception is {exc.status}")
+    before = _snap(exc)
+    det = _detail(db, "exception", exc.id)
+    mid = (det.data or {}).get("manual_match_id") if det else None
+    if mid:
+        m = db.get(Match, uuid.UUID(mid))
+        if m is not None:
+            md = _detail(db, "match", m.id)
+            if md is not None:
+                db.delete(md)
+            db.delete(m)
+        det.data = {k: v for k, v in det.data.items() if k != "manual_match_id"}
+    exc.status, exc.disposition, exc.reason, exc.resolved_by, exc.resolved_at = "open", None, None, None, None
+    audit.record(db, firm_id, actor_id, "exception.reopened", "exception", exc.id, before=before,
+                 after={**_snap(exc), "reopen_reason": (reason or "").strip() or None,
+                        "removed_manual_match_id": mid})
+    return exc
