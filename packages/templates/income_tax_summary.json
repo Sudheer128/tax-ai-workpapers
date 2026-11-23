@@ -1,0 +1,453 @@
+{
+ "code": "income_tax_summary",
+ "version": "1.0.0",
+ "name": "Income-tax summary: salary, TDS and AIS reconciliation",
+ "description": "Form 16 salary and TDS vs Form 26AS TDS credit, and AIS reported income vs 26AS.",
+ "engagement_types": [
+  "income_tax"
+ ],
+ "lookups": {
+  "tds_sections": {
+   "ITA1961": {
+    "192": "Salary",
+    "192A": "EPF accumulated balance",
+    "193": "Interest on securities",
+    "194": "Dividends",
+    "194A": "Interest other than interest on securities",
+    "194B": "Winnings from lottery / games",
+    "194C": "Payments to contractors",
+    "194D": "Insurance commission",
+    "194H": "Commission or brokerage",
+    "194I": "Rent",
+    "194IA": "Transfer of immovable property",
+    "194IB": "Rent paid by certain individuals / HUF",
+    "194J": "Fees for professional or technical services",
+    "194N": "Cash withdrawal",
+    "194Q": "Purchase of goods",
+    "194S": "Transfer of virtual digital asset"
+   },
+   "ITA2025": {
+    "192": "s.392 [old s.192]: Salary (mapping pending SME review)",
+    "193": "s.393 [old s.193]: Interest on securities (mapping pending SME review)",
+    "194": "s.393 [old s.194]: Dividends (mapping pending SME review)",
+    "194A": "s.393 [old s.194A]: Interest other than on securities (mapping pending SME review)",
+    "194C": "s.393 [old s.194C]: Payments to contractors (mapping pending SME review)",
+    "194H": "s.393 [old s.194H]: Commission or brokerage (mapping pending SME review)",
+    "194I": "s.393 [old s.194I]: Rent (mapping pending SME review)",
+    "194J": "s.393 [old s.194J]: Fees for professional or technical services (mapping pending SME review)",
+    "194Q": "s.393 [old s.194Q]: Purchase of goods (mapping pending SME review)",
+    "392": "s.392: Salary",
+    "393": "s.393: Deduction at source on other sums"
+   }
+  }
+ },
+ "sheets": [
+  {
+   "name": "Summary",
+   "title": "Computation support summary",
+   "blocks": [
+    {
+     "type": "summary",
+     "id": "salary_summary",
+     "title": "Salary and TDS on salary",
+     "rows": [
+      {
+       "id": "gross_salary",
+       "label": "Gross salary per Form 16",
+       "formula": "{f16_salary.total.value}"
+      },
+      {
+       "id": "tds_form16",
+       "label": "TDS on salary per Form 16",
+       "formula": "{f16_tds.total.value}"
+      },
+      {
+       "id": "tds_26as_salary",
+       "label": "TDS on salary per Form 26AS (s.192)",
+       "formula": "{as26_salary.total.tds}"
+      }
+     ]
+    },
+    {
+     "type": "tieout",
+     "id": "tds_tie",
+     "title": "Tie-out: Form 16 TDS vs Form 26AS",
+     "difference": "tds_difference",
+     "tolerance_paise": 0,
+     "rows": [
+      {
+       "id": "tds_difference",
+       "label": "Difference (Form 16 less 26AS)",
+       "formula": "{tds_form16} - {tds_26as_salary}",
+       "note": "Must be nil before claiming credit"
+      }
+     ]
+    },
+    {
+     "type": "summary",
+     "id": "ais_summary",
+     "title": "AIS reconciliation",
+     "rows": [
+      {
+       "id": "ais_total",
+       "label": "Total amount reported in AIS",
+       "formula": "{ais_rows.total.amount}"
+      },
+      {
+       "id": "as26_paid_total",
+       "label": "Total amount paid / credited per Form 26AS",
+       "formula": "{as26_all.total.amount}"
+      },
+      {
+       "id": "ais_less_26as",
+       "label": "AIS less Form 26AS (items to explain)",
+       "formula": "{ais_total} - {as26_paid_total}"
+      },
+      {
+       "id": "tds_credit_total",
+       "label": "Total TDS credit per Form 26AS",
+       "formula": "{as26_all.total.tds}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Form 16",
+   "title": "Form 16 (Part B) values",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "f16_salary",
+     "title": "Gross salary",
+     "source": "fields",
+     "filter": {
+      "field_key": [
+       "gross_salary"
+      ],
+      "doc_type": [
+       "form16"
+      ]
+     },
+     "columns": [
+      {
+       "key": "document",
+       "header": "Document",
+       "field": "document"
+      },
+      {
+       "key": "field",
+       "header": "Field",
+       "field": "field_key"
+      },
+      {
+       "key": "value",
+       "header": "Amount (₹)",
+       "field": "value_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "status",
+       "header": "Review status",
+       "field": "status"
+      },
+      {
+       "key": "confidence",
+       "header": "Confidence",
+       "field": "confidence"
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    },
+    {
+     "type": "schedule",
+     "id": "f16_tds",
+     "title": "TDS on salary",
+     "source": "fields",
+     "filter": {
+      "field_key": [
+       "tds_on_salary"
+      ],
+      "doc_type": [
+       "form16"
+      ]
+     },
+     "columns": [
+      {
+       "key": "document",
+       "header": "Document",
+       "field": "document"
+      },
+      {
+       "key": "field",
+       "header": "Field",
+       "field": "field_key"
+      },
+      {
+       "key": "value",
+       "header": "Amount (₹)",
+       "field": "value_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "status",
+       "header": "Review status",
+       "field": "status"
+      },
+      {
+       "key": "confidence",
+       "header": "Confidence",
+       "field": "confidence"
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "26AS",
+   "title": "Form 26AS: TDS credits",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "as26_salary",
+     "title": "TDS on salary (s.192)",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "26as"
+      ],
+      "section": [
+       "192"
+      ]
+     },
+     "sort": [
+      "txn_date"
+     ],
+     "columns": [
+      {
+       "key": "date",
+       "header": "Date",
+       "field": "txn_date"
+      },
+      {
+       "key": "deductor",
+       "header": "Deductor",
+       "field": "counterparty"
+      },
+      {
+       "key": "tan",
+       "header": "TAN",
+       "field": "tax_id"
+      },
+      {
+       "key": "section",
+       "header": "Section",
+       "field": "section"
+      },
+      {
+       "key": "nature",
+       "header": "Nature of payment",
+       "field": "section",
+       "lookup": "tds_sections"
+      },
+      {
+       "key": "amount",
+       "header": "Amount paid / credited (₹)",
+       "field": "amount_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "tds",
+       "header": "TDS (₹)",
+       "field": "tax_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "document",
+       "header": "Document",
+       "field": "document"
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    },
+    {
+     "type": "schedule",
+     "id": "as26_all",
+     "title": "All TDS entries",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "26as"
+      ]
+     },
+     "sort": [
+      "section",
+      "txn_date"
+     ],
+     "columns": [
+      {
+       "key": "date",
+       "header": "Date",
+       "field": "txn_date"
+      },
+      {
+       "key": "deductor",
+       "header": "Deductor",
+       "field": "counterparty"
+      },
+      {
+       "key": "tan",
+       "header": "TAN",
+       "field": "tax_id"
+      },
+      {
+       "key": "section",
+       "header": "Section",
+       "field": "section"
+      },
+      {
+       "key": "nature",
+       "header": "Nature of payment",
+       "field": "section",
+       "lookup": "tds_sections"
+      },
+      {
+       "key": "amount",
+       "header": "Amount paid / credited (₹)",
+       "field": "amount_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "tds",
+       "header": "TDS (₹)",
+       "field": "tax_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "document",
+       "header": "Document",
+       "field": "document"
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "AIS",
+   "title": "Annual Information Statement",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "ais_rows",
+     "title": "AIS information",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "ais"
+      ]
+     },
+     "sort": [
+      "section",
+      "txn_date"
+     ],
+     "columns": [
+      {
+       "key": "date",
+       "header": "Date",
+       "field": "txn_date"
+      },
+      {
+       "key": "info",
+       "header": "Information code",
+       "field": "section"
+      },
+      {
+       "key": "description",
+       "header": "Description",
+       "field": "description"
+      },
+      {
+       "key": "source",
+       "header": "Information source",
+       "field": "counterparty"
+      },
+      {
+       "key": "amount",
+       "header": "Amount (₹)",
+       "field": "amount_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "document",
+       "header": "Document",
+       "field": "document"
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Exceptions",
+   "title": "Reconciliation exceptions",
+   "blocks": [
+    {
+     "type": "exceptions",
+     "id": "it_exceptions",
+     "title": "Open and resolved exceptions",
+     "filter": {
+      "recon_kind": [
+       "ais_vs_books",
+       "26as_vs_books",
+       "form16_vs_26as"
+      ]
+     }
+    },
+    {
+     "type": "notes",
+     "id": "it_notes",
+     "title": "Workpaper notes"
+    }
+   ]
+  },
+  {
+   "name": "Documents",
+   "blocks": [
+    {
+     "type": "sources",
+     "id": "it_docs",
+     "title": "Documents relied on"
+    }
+   ]
+  }
+ ]
+}

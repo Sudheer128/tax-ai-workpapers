@@ -1,0 +1,202 @@
+{
+ "code": "bank_tieout",
+ "version": "1.0.0",
+ "name": "Bank tie-out: bank statement vs books",
+ "description": "Net movement per bank statement vs the bank account in the books, with reconciling exceptions.",
+ "engagement_types": [
+  "income_tax",
+  "audit",
+  "gst",
+  "tds"
+ ],
+ "sheets": [
+  {
+   "name": "Tie-out",
+   "title": "Bank vs books",
+   "blocks": [
+    {
+     "type": "tieout",
+     "id": "bank_tie",
+     "title": "Bank tie-out",
+     "difference": "unreconciled",
+     "tolerance_paise": 0,
+     "rows": [
+      {
+       "id": "bank_credits",
+       "label": "Receipts per bank statement",
+       "formula": "{bank_txns.total.credit}"
+      },
+      {
+       "id": "bank_debits",
+       "label": "Payments per bank statement",
+       "formula": "{bank_txns.total.debit}"
+      },
+      {
+       "id": "bank_net",
+       "label": "Net movement per bank",
+       "formula": "{bank_credits} - {bank_debits}"
+      },
+      {
+       "id": "books_receipts",
+       "label": "Receipts per books (bank a/c debits)",
+       "formula": "{books_bank.total.debit}"
+      },
+      {
+       "id": "books_payments",
+       "label": "Payments per books (bank a/c credits)",
+       "formula": "{books_bank.total.credit}"
+      },
+      {
+       "id": "books_net",
+       "label": "Net movement per books",
+       "formula": "{books_receipts} - {books_payments}"
+      },
+      {
+       "id": "unreconciled",
+       "label": "Difference (bank less books)",
+       "formula": "{bank_net} - {books_net}",
+       "note": "Explained by the exceptions below"
+      }
+     ]
+    },
+    {
+     "type": "exceptions",
+     "id": "bank_exceptions",
+     "title": "Reconciling items (exceptions)",
+     "filter": {
+      "recon_kind": [
+       "bank_vs_books"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Bank",
+   "title": "Bank statement",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "bank_txns",
+     "title": "Bank statement lines",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "bank"
+      ]
+     },
+     "columns": [
+      {
+       "key": "date",
+       "header": "Date",
+       "field": "txn_date"
+      },
+      {
+       "key": "description",
+       "header": "Description",
+       "field": "description"
+      },
+      {
+       "key": "reference",
+       "header": "Reference",
+       "field": "reference"
+      },
+      {
+       "key": "balance",
+       "header": "Balance (₹)",
+       "field": "balance_paise",
+       "money": true
+      },
+      {
+       "key": "debit",
+       "header": "Debit (₹)",
+       "field": "debit_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "credit",
+       "header": "Credit (₹)",
+       "field": "credit_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Books",
+   "title": "Books: bank account",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "books_bank",
+     "title": "Ledger lines",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "ledger"
+      ]
+     },
+     "columns": [
+      {
+       "key": "date",
+       "header": "Date",
+       "field": "txn_date"
+      },
+      {
+       "key": "description",
+       "header": "Description",
+       "field": "description"
+      },
+      {
+       "key": "account",
+       "header": "Account",
+       "field": "account_code"
+      },
+      {
+       "key": "reference",
+       "header": "Voucher",
+       "field": "reference"
+      },
+      {
+       "key": "debit",
+       "header": "Debit (₹)",
+       "field": "debit_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "credit",
+       "header": "Credit (₹)",
+       "field": "credit_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Documents",
+   "blocks": [
+    {
+     "type": "sources",
+     "id": "bank_docs",
+     "title": "Documents relied on"
+    }
+   ]
+  }
+ ]
+}
