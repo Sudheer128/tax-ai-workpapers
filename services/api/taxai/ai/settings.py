@@ -1,0 +1,25 @@
+"""AI-module deployment settings (kept out of the core config to avoid shared-file edits)."""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+
+
+class AISettings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="TAXAI_", env_file=".env", extra="ignore")
+
+    # Self-hosted Ollama-compatible endpoint (AI-12 privacy route). Deployment-level only, never per firm (SSRF).
+    local_ai_url: str | None = None
+    local_ai_model: str = "llama3.1"
+    local_ai_timeout_s: float = 120.0
+    anthropic_timeout_s: float = 600.0
+    anthropic_max_retries: int = 2
+    # Curated law corpus (F-036); defaults to <repo>/corpus.
+    corpus_dir: str = str(REPO_ROOT / "corpus")
+
+
+@lru_cache
+def ai_settings() -> AISettings:
+    return AISettings()

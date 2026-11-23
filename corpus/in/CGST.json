@@ -1,0 +1,49 @@
+{
+  "act": "CGST",
+  "act_title": "Central Goods and Services Tax Act, 2017",
+  "corpus_version": "2026.11-seed1",
+  "entries": [
+    {
+      "id": "in-cgst-9-levy",
+      "topic": "cgst_levy",
+      "section": "9",
+      "title": "Levy and collection of CGST (section 9)",
+      "text": "Central goods and services tax is levied on all intra-State supplies of goods or services or both (except alcoholic liquor for human consumption) at the rates notified by the Government on the recommendation of the GST Council, not exceeding 20%, and is paid by the taxable person.",
+      "keywords": ["CGST", "levy", "intra-State", "GST rate", "section 9"],
+      "source_url": "https://cbic-gst.gov.in/",
+      "source_publisher": "Central Board of Indirect Taxes and Customs",
+      "effective_from": "2017-07-01",
+      "effective_to": null,
+      "review_status": "unreviewed – SME must verify",
+      "last_checked": "2026-11-23"
+    },
+    {
+      "id": "in-cgst-16-2-aa",
+      "topic": "itc_conditions_2b",
+      "section": "16(2)(aa)",
+      "title": "Input tax credit only for invoices furnished by the supplier (section 16(2)(aa))",
+      "text": "A registered person may take input tax credit on an invoice or debit note only if its details have been furnished by the supplier in the statement of outward supplies and communicated to the recipient, which in practice means the invoice appears in the recipient's GSTR-2B.",
+      "keywords": ["input tax credit", "ITC", "GSTR-2B", "GSTR-1", "16(2)(aa)", "supplier furnished"],
+      "source_url": "https://cbic-gst.gov.in/",
+      "source_publisher": "Central Board of Indirect Taxes and Customs",
+      "effective_from": "2022-01-01",
+      "effective_to": null,
+      "review_status": "unreviewed – SME must verify",
+      "last_checked": "2026-11-23"
+    },
+    {
+      "id": "in-cgst-16-4-time-limit",
+      "topic": "itc_time_limit",
+      "section": "16(4)",
+      "title": "Time limit to claim input tax credit (section 16(4))",
+      "text": "Input tax credit on an invoice or debit note cannot be taken after the thirtieth day of November following the end of the financial year to which the invoice relates, or after furnishing the relevant annual return, whichever is earlier.",
+      "keywords": ["input tax credit", "ITC", "time limit", "30 November", "16(4)", "deadline"],
+      "source_url": "https://cbic-gst.gov.in/",
+      "source_publisher": "Central Board of Indirect Taxes and Customs",
+      "effective_from": "2022-10-01",
+      "effective_to": null,
+      "review_status": "unreviewed – SME must verify",
+      "last_checked": "2026-11-23"
+    }
+  ]
+}
