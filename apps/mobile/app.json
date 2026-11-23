@@ -1,0 +1,80 @@
+{
+  "expo": {
+    "name": "Tax Workpapers",
+    "slug": "taxai-mobile",
+    "scheme": "taxai",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1F4E79"
+    },
+    "ios": {
+      "bundleIdentifier": "com.taxai.workpapers",
+      "supportsTablet": true,
+      "config": { "usesNonExemptEncryption": false },
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Unlock Tax Workpapers with Face ID to protect client documents.",
+        "NSCameraUsageDescription": "Scan tax documents with the camera.",
+        "NSPhotoLibraryUsageDescription": "Choose photos of tax documents to upload."
+      }
+    },
+    "android": {
+      "package": "com.taxai.workpapers",
+      "allowBackup": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1F4E79"
+      },
+      "edgeToEdgeEnabled": true,
+      "predictiveBackGestureEnabled": false,
+      "permissions": ["CAMERA", "USE_BIOMETRIC", "USE_FINGERPRINT", "POST_NOTIFICATIONS"],
+      "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single"
+    },
+    "plugins": [
+      "expo-router",
+      ["expo-secure-store", { "faceIDPermission": "Unlock Tax Workpapers with Face ID." }],
+      ["expo-local-authentication", { "faceIDPermission": "Unlock Tax Workpapers with Face ID to protect client documents." }],
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "Scan tax documents with the camera.",
+          "photosPermission": "Choose photos of tax documents to upload.",
+          "microphonePermission": false
+        }
+      ],
+      ["expo-notifications", { "color": "#1F4E79" }],
+      [
+        "expo-share-intent",
+        {
+          "iosActivationRules": {
+            "NSExtensionActivationSupportsFileWithMaxCount": 10,
+            "NSExtensionActivationSupportsImageWithMaxCount": 10
+          },
+          "iosShareExtensionName": "Tax Workpapers Share",
+          "androidIntentFilters": [
+            "application/pdf",
+            "image/*",
+            "text/csv",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.ms-excel"
+          ],
+          "androidMultiIntentFilters": ["application/pdf", "image/*"]
+        }
+      ]
+    ],
+    "experiments": { "typedRoutes": false },
+    "extra": {
+      "eas": {}
+    }
+  }
+}

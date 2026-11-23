@@ -1,0 +1,82 @@
+/** Exceptions list (F-024) with status filter; overdue items surfaced (F-041). */
+import React, { useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useAuth } from "../../../../src/auth/AuthContext";
+import { Badge, Card, Empty, ErrorBox, Loading, Money, P, Screen } from "../../../../src/components/ui";
+import { useQuery, useSensitiveScreen } from "../../../../src/lib/hooks";
+import { formatDate, isOverdue } from "../../../../src/lib/money";
+import { useTheme } from "../../../../src/theme/ThemeContext";
+
+const FILTERS = [
+  { key: "open", label: "Open" },
+  { key: "resolved", label: "Resolved" },
+  { key: "waived", label: "Waived" },
+  { key: "", label: "All" },
+];
+
+export default function Exceptions() {
+  useSensitiveScreen("exceptions");
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const { api } = useAuth();
+  const t = useTheme();
+  const router = useRouter();
+  const [status, setStatus] = useState("open");
+  const q = useQuery(() => api.exceptions.list(id, status || undefined), [id, status]);
+
+  return (
+    <Screen refreshing={q.loading} onRefresh={q.reload}>
+      <View style={{ flexDirection: "row", marginBottom: 12 }}>
+        {FILTERS.map((f) => (
+          <Pressable
+            key={f.key || "all"}
+            onPress={() => setStatus(f.key)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: status === f.key }}
+            style={{
+              paddingHorizontal: 12,
+              paddingVertical: 6,
+              borderRadius: 999,
+              marginRight: 6,
+              backgroundColor: status === f.key ? t.primary : t.card,
+              borderWidth: 1,
+              borderColor: status === f.key ? t.primary : t.border,
+            }}
+          >
+            <Text style={{ color: status === f.key ? t.onPrimary : t.text }}>{f.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+      <ErrorBox message={q.error} onRetry={q.reload} />
+      {q.loading && !q.data ? <Loading /> : null}
+      {q.data && !q.data.length ? <Empty text="No exceptions in this view." /> : null}
+      {(q.data ?? []).map((x) => {
+        const overdue = x.status === "open" && isOverdue(x.due_date);
+        return (
+          <Card key={x.id} onPress={() => router.push({ pathname: "/exceptions/[id]", params: { id: x.id } })}>
+            <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+              <View style={{ flex: 1 }}>
+                <P>{x.kind.replace(/_/g, " ")}</P>
+                <P muted>
+                  {x.left_txn?.description ?? x.right_txn?.description ?? x.stable_key}
+                </P>
+                {x.due_date ? <P muted>Due {formatDate(x.due_date)}</P> : null}
+              </View>
+              <View style={{ alignItems: "flex-end" }}>
+                <Money
+                  paise={x.amount_paise}
+                  refType={x.left_txn ? "transaction" : x.right_txn ? "transaction" : undefined}
+                  refId={x.left_txn?.id ?? x.right_txn?.id}
+                />
+                <View style={{ flexDirection: "row", marginTop: 4 }}>
+                  <Badge label={x.severity} />
+                  <Badge label={overdue ? "overdue" : x.status} />
+                </View>
+              </View>
+            </View>
+          </Card>
+        );
+      })}
+    </Screen>
+  );
+}
