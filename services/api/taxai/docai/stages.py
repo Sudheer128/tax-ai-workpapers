@@ -322,7 +322,9 @@ def confidence_routing(db, doc, state):
                 why.append("involved in a consistency hint")
             if has_value and _citation_ok(f, pages_by_no) is False:
                 why.append("evidence region does not contain the value")
-            if has_value and f.page_no is None:
+            # Spreadsheets/CSV/JSON have row/cell provenance (snippet) instead of a page box.
+            structured = not (doc.mime == "application/pdf" or doc.mime.startswith("image/"))
+            if has_value and f.page_no is None and not (structured and f.snippet):
                 why.append("no source location")
         elif f.confidence < NONCRITICAL_THRESHOLD or not has_value:
             why.append(f"confidence {f.confidence:.2f} below {NONCRITICAL_THRESHOLD:.2f}")

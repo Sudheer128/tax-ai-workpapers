@@ -112,17 +112,17 @@ def spec(doc_type: str | None, key: str) -> FieldSpec | None:
 
 
 def critical_keys(doc_type: str | None) -> list[str]:
-    """Critical keys for a type: ours, extended by the parsers module's list when it publishes one."""
-    keys = [s.key for s in specs_for(doc_type) if s.critical]
+    """Critical keys for a type. When a deterministic parser exists for the type, its published
+    field list is authoritative (canonical keys); our catalogue covers types without a parser."""
     try:
         import importlib
         reg = importlib.import_module("taxai.parsers.registry")
-        extra = getattr(reg, "critical_fields", None)
-        if callable(extra):
-            keys += [k for k in (extra(doc_type) or []) if k not in keys]
-    except Exception:  # parsers not installed / no list published: our catalogue is authoritative
+        expected = reg.expected_fields(doc_type) if doc_type else {}
+        if expected:
+            return [k for k, critical in expected.items() if critical]
+    except Exception:  # parsers not installed: our catalogue is authoritative
         pass
-    return keys
+    return [s.key for s in specs_for(doc_type) if s.critical]
 
 
 # ---------------------------------------------------------------- normalisation & parsing
