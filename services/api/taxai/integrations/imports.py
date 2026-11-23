@@ -13,7 +13,7 @@ from decimal import Decimal
 from fastapi import HTTPException
 from openpyxl.utils import get_column_letter
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from taxai import audit
@@ -359,11 +359,18 @@ def run_import(c: Ctx, engagement: Engagement, mapping_id: str, document_id: uui
     c.db.add(run)
     c.db.flush()
 
+    # The person chose a mapping for this file, so the mapped rows replace whatever the generic
+    # parsers (stage 60) derived from it on upload; keeping both would double-post every line.
+    # Stage 60 leaves documents with integration rows alone from now on.
+    generic = c.db.execute(delete(Transaction).where(
+        Transaction.document_id == doc.id,
+        or_(Transaction.parser_version.is_(None), Transaction.parser_version.notlike("integ-%"))))
     already = {(t.extra or {}).get("import", {}).get("sheet_row") for t in c.db.scalars(
         select(Transaction).where(Transaction.document_id == doc.id, Transaction.parser_version == IMPORT_PARSER_VERSION))}
     s = {"rows_read": 0, "created": 0, "existing_unchanged": 0, "conflicts": 0, "skipped_existing": 0,
          "skipped_blank": 0, "skipped_summary": 0, "errors": 0, "ids_preserved": 0, "ids_reassigned": 0,
-         "parsed_dr_paise": 0, "parsed_cr_paise": 0, "created_dr_paise": 0, "created_cr_paise": 0}
+         "parsed_dr_paise": 0, "parsed_cr_paise": 0, "created_dr_paise": 0, "created_cr_paise": 0,
+         "replaced_parser_rows": generic.rowcount or 0}
     errors, conflicts = [], []
     for n, row in enumerate(rows[cfg.header_row:], start=cfg.header_row + 1):
         if all(v is None or (isinstance(v, str) and not v.strip()) for v in row):

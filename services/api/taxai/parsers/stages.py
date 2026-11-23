@@ -2,15 +2,20 @@
 
 60 "parse": detect type if unknown -> run the deterministic parser -> write ExtractedField + Transaction rows
             (delete-then-insert, so re-runs never duplicate) -> period checks (wrong-year Form 26AS / 168 is
-            blocked, F-021 / T-008) -> supersede older versions (F-013) -> page usage metering.
+            blocked, F-021 / T-008) -> supersede older versions (F-013).
+            Documents whose rows were produced by an integration import (`parser_version` starting
+            `integ-`: Tally, Zoho, mapped Excel/CSV) are left alone: those rows are authoritative and
+            are never deleted or duplicated by a re-parse.
+            Page usage is metered once by billing on the `document_processed` hook (PLATFORM owns
+            credits); this stage does not meter, so a page is never charged twice.
 65 "normalize": canonical counterparty / reference / tax-id clean-ups on this document's rows.
 """
 import logging
 import uuid
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 
-from taxai.models import Document, Engagement, ExtractedField, Page, Transaction, UsageEvent
+from taxai.models import Document, Engagement, ExtractedField, Page, Transaction
 from taxai.parsers import registry
 from taxai.parsers.base import REVIEW_THRESHOLD, ParseResult
 from taxai.parsers.money import fy_bounds, fy_of
@@ -25,6 +30,7 @@ REVIEW_CODES = {"totals_mismatch", "summary_mismatch", "running_balance_break", 
                 "period_unverified", "invoice_value_mismatch", "parse_error", "no_table", "date_outside_period"}
 REVIEWED = ("confirmed", "corrected", "rejected")  # human decisions survive a re-parse
 FLAG_PREFIX = "parse:"
+INTEG_PREFIX = "integ-"  # parser_version prefix of rows written by taxai.integrations importers
 YEAR_BLOCKING = {"form26as"}  # wrong-year import blocked outright; other year-bearing types go to review
 
 
@@ -148,7 +154,10 @@ def parse_stage(db, doc: Document, state: dict) -> None:
         state.setdefault("pdf_meta", {"metadata": out.get("metadata"), "is_incremental": out.get("is_incremental")})
         _ensure_pages(db, doc, pages)
 
-    _record_usage(db, doc, max(len(pages or []), 1))
+    if db.scalar(select(Transaction.id).where(Transaction.document_id == doc.id,
+                                              Transaction.parser_version.startswith(INTEG_PREFIX)).limit(1)):
+        state["parse"] = {"doc_type": doc.doc_type, "skipped": True, "reason": "integration_import"}
+        return  # an integration importer owns this document's rows
 
     doc_type = doc.doc_type
     if not doc_type or doc_type == "unknown":
@@ -171,7 +180,9 @@ def parse_stage(db, doc: Document, state: dict) -> None:
     reviewed = {f.field_key for f in db.scalars(select(ExtractedField).where(
         ExtractedField.document_id == doc.id, ExtractedField.status.in_(REVIEWED)))}
     db.execute(delete(ExtractedField).where(ExtractedField.document_id == doc.id, ExtractedField.status.notin_(REVIEWED)))
-    db.execute(delete(Transaction).where(Transaction.document_id == doc.id))
+    db.execute(delete(Transaction).where(Transaction.document_id == doc.id,
+                                         or_(Transaction.parser_version.is_(None),
+                                             Transaction.parser_version.notlike(INTEG_PREFIX + "%"))))
     _set_flags(doc, res.warnings + ([block] if block else []))
     if block:
         state["parse"] = {"doc_type": doc_type, "blocked": block, "warnings": res.warnings}
@@ -227,15 +238,6 @@ def parse_stage(db, doc: Document, state: dict) -> None:
 def _set_flags(doc: Document, warnings: list[str]) -> None:
     keep = [f for f in (doc.quality_flags or []) if not str(f).startswith(FLAG_PREFIX)]
     doc.quality_flags = keep + [f"{FLAG_PREFIX}{w}"[:500] for w in warnings]
-
-
-def _record_usage(db, doc: Document, n_pages: int) -> None:
-    """One page_processed event per page; replaced on re-runs so retries are not double-metered."""
-    db.execute(delete(UsageEvent).where(UsageEvent.kind == "page_processed",
-                                        UsageEvent.ref["document_id"].astext == str(doc.id)))
-    for i in range(1, n_pages + 1):
-        db.add(UsageEvent(firm_id=doc.firm_id, kind="page_processed", quantity=1,
-                          ref={"document_id": str(doc.id), "page_no": i, "engagement_id": str(doc.engagement_id)}))
 
 
 @stage(65, "normalize")

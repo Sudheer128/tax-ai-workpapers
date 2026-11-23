@@ -75,8 +75,9 @@ def test_upload_produces_transactions_with_provenance(app):
     assert fields["account_masked"].value_text == bank.truth["fields"]["account_masked"]
     pages = rows(a.firm_id, Page, document_id=d_bank["id"])
     assert len(pages) == b["page_count"] and pages[0].words
+    # pages are metered once by billing (document_processed hook): quantity = page count, never per stage
     usage = [u for u in rows(a.firm_id, UsageEvent, kind="page_processed") if u.ref["document_id"] == d_bank["id"]]
-    assert len(usage) == b["page_count"]
+    assert sum(u.quantity for u in usage) == b["page_count"]
 
     led = doc(a, d_led["id"])
     assert led["status"] == "ready" and led["doc_type"] == "ledger"
@@ -129,7 +130,7 @@ def test_idempotent_rerun_no_duplicate_transactions(app):
     ifsc = [f for f in fields if f.field_key == "ifsc"]
     assert len(ifsc) == 1 and ifsc[0].value_text == "KSYN0000001" and ifsc[0].status == "corrected"
     usage = [u for u in rows(a.firm_id, UsageEvent, kind="page_processed") if u.ref["document_id"] == d["id"]]
-    assert len(usage) == doc(a, d["id"])["page_count"]
+    assert sum(u.quantity for u in usage) == doc(a, d["id"])["page_count"]  # retries are not double-metered
 
 
 def test_F013_revised_version_supersedes_older(app):
