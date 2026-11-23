@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+.next/
+.expo/
+dist/
+build/
+.env
+.env.*
+!.env.example
+storage/
+*.log
+.DS_Store

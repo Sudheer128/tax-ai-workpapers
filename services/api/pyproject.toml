@@ -1,0 +1,16 @@
+[project]
+name = "taxai"
+version = "0.1.0"
+description = "AI tax document to evidenced workpaper platform (API + workers)"
+requires-python = ">=3.12"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["taxai*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

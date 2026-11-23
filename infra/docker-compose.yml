@@ -1,0 +1,31 @@
+name: taxai
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: taxai_owner
+      POSTGRES_PASSWORD: taxai_owner_dev
+      POSTGRES_DB: taxai
+    ports: ["5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taxai_owner -d taxai"]
+      interval: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6380:6379"]
+
+  clamav:
+    image: clamav/clamav:stable
+    ports: ["3310:3310"]
+    volumes:
+      - clamdata:/var/lib/clamav
+
+volumes:
+  pgdata:
+  clamdata:
