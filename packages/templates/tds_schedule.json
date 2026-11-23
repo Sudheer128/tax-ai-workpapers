@@ -1,0 +1,163 @@
+{
+ "code": "tds_schedule",
+ "version": "1.0.0",
+ "name": "TDS schedule by section",
+ "description": "TDS credits per Form 26AS by section, labelled under the regulation in force for the tax year.",
+ "engagement_types": [
+  "income_tax",
+  "tds"
+ ],
+ "lookups": {
+  "tds_sections": {
+   "ITA1961": {
+    "192": "Salary",
+    "192A": "EPF accumulated balance",
+    "193": "Interest on securities",
+    "194": "Dividends",
+    "194A": "Interest other than interest on securities",
+    "194B": "Winnings from lottery / games",
+    "194C": "Payments to contractors",
+    "194D": "Insurance commission",
+    "194H": "Commission or brokerage",
+    "194I": "Rent",
+    "194IA": "Transfer of immovable property",
+    "194IB": "Rent paid by certain individuals / HUF",
+    "194J": "Fees for professional or technical services",
+    "194N": "Cash withdrawal",
+    "194Q": "Purchase of goods",
+    "194S": "Transfer of virtual digital asset"
+   },
+   "ITA2025": {
+    "192": "s.392 [old s.192]: Salary (mapping pending SME review)",
+    "193": "s.393 [old s.193]: Interest on securities (mapping pending SME review)",
+    "194": "s.393 [old s.194]: Dividends (mapping pending SME review)",
+    "194A": "s.393 [old s.194A]: Interest other than on securities (mapping pending SME review)",
+    "194C": "s.393 [old s.194C]: Payments to contractors (mapping pending SME review)",
+    "194H": "s.393 [old s.194H]: Commission or brokerage (mapping pending SME review)",
+    "194I": "s.393 [old s.194I]: Rent (mapping pending SME review)",
+    "194J": "s.393 [old s.194J]: Fees for professional or technical services (mapping pending SME review)",
+    "194Q": "s.393 [old s.194Q]: Purchase of goods (mapping pending SME review)",
+    "392": "s.392: Salary",
+    "393": "s.393: Deduction at source on other sums"
+   }
+  }
+ },
+ "sheets": [
+  {
+   "name": "TDS schedule",
+   "title": "TDS by section",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "tds_rows",
+     "title": "TDS entries (Form 26AS / Form 168)",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "26as"
+      ]
+     },
+     "sort": [
+      "section",
+      "txn_date"
+     ],
+     "columns": [
+      {
+       "key": "date",
+       "header": "Date",
+       "field": "txn_date"
+      },
+      {
+       "key": "deductor",
+       "header": "Deductor",
+       "field": "counterparty"
+      },
+      {
+       "key": "tan",
+       "header": "TAN",
+       "field": "tax_id"
+      },
+      {
+       "key": "section",
+       "header": "Section",
+       "field": "section"
+      },
+      {
+       "key": "nature",
+       "header": "Nature of payment",
+       "field": "section",
+       "lookup": "tds_sections"
+      },
+      {
+       "key": "amount",
+       "header": "Amount paid / credited (₹)",
+       "field": "amount_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "tds",
+       "header": "TDS (₹)",
+       "field": "tax_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "document",
+       "header": "Document",
+       "field": "document"
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    },
+    {
+     "type": "summary",
+     "id": "tds_totals",
+     "title": "Totals",
+     "rows": [
+      {
+       "id": "tds_amount_total",
+       "label": "Total amount paid / credited",
+       "formula": "{tds_rows.total.amount}"
+      },
+      {
+       "id": "tds_total",
+       "label": "Total TDS credit",
+       "formula": "{tds_rows.total.tds}"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Exceptions",
+   "blocks": [
+    {
+     "type": "exceptions",
+     "id": "tds_exceptions",
+     "title": "TDS exceptions",
+     "filter": {
+      "recon_kind": [
+       "26as_vs_books",
+       "form16_vs_26as"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "Documents",
+   "blocks": [
+    {
+     "type": "sources",
+     "id": "tds_docs",
+     "title": "Documents relied on"
+    }
+   ]
+  }
+ ]
+}

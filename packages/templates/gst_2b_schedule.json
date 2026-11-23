@@ -1,0 +1,236 @@
+{
+ "code": "gst_2b_schedule",
+ "version": "1.0.0",
+ "name": "GST input tax credit: GSTR-2B vs purchase register",
+ "description": "ITC available per GSTR-2B vs tax per the purchase register, with matching exceptions.",
+ "engagement_types": [
+  "gst",
+  "audit"
+ ],
+ "sheets": [
+  {
+   "name": "ITC summary",
+   "title": "Input tax credit",
+   "blocks": [
+    {
+     "type": "tieout",
+     "id": "itc_tie",
+     "title": "ITC tie-out",
+     "difference": "itc_difference",
+     "tolerance_paise": 0,
+     "rows": [
+      {
+       "id": "itc_2b",
+       "label": "ITC available per GSTR-2B",
+       "formula": "{gst_2b.total.tax}"
+      },
+      {
+       "id": "itc_books",
+       "label": "Tax per purchase register",
+       "formula": "{purchases.total.tax}"
+      },
+      {
+       "id": "itc_difference",
+       "label": "Difference (2B less books)",
+       "formula": "{itc_2b} - {itc_books}"
+      },
+      {
+       "id": "taxable_2b",
+       "label": "Taxable value per GSTR-2B",
+       "formula": "{gst_2b.total.taxable}"
+      },
+      {
+       "id": "taxable_books",
+       "label": "Taxable value per purchase register",
+       "formula": "{purchases.total.taxable}"
+      }
+     ]
+    },
+    {
+     "type": "exceptions",
+     "id": "gst_exceptions",
+     "title": "Matching exceptions",
+     "filter": {
+      "recon_kind": [
+       "gstr2b_vs_books"
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "name": "GSTR-2B",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "gst_2b",
+     "title": "GSTR-2B invoices",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "gstr2b"
+      ]
+     },
+     "sort": [
+      "tax_id",
+      "reference"
+     ],
+     "columns": [
+      {
+       "key": "gstin",
+       "header": "Supplier GSTIN",
+       "field": "tax_id"
+      },
+      {
+       "key": "supplier",
+       "header": "Supplier",
+       "field": "counterparty"
+      },
+      {
+       "key": "invoice",
+       "header": "Invoice no.",
+       "field": "reference"
+      },
+      {
+       "key": "date",
+       "header": "Invoice date",
+       "field": "txn_date"
+      },
+      {
+       "key": "taxable",
+       "header": "Taxable value (₹)",
+       "field": "amount_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "igst",
+       "header": "IGST (₹)",
+       "field": "extra.igst_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "cgst",
+       "header": "CGST (₹)",
+       "field": "extra.cgst_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "sgst",
+       "header": "SGST (₹)",
+       "field": "extra.sgst_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "tax",
+       "header": "Total tax (₹)",
+       "field": "tax_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Purchases",
+   "blocks": [
+    {
+     "type": "schedule",
+     "id": "purchases",
+     "title": "Purchase register",
+     "source": "transactions",
+     "filter": {
+      "source_kind": [
+       "purchase"
+      ]
+     },
+     "sort": [
+      "tax_id",
+      "reference"
+     ],
+     "columns": [
+      {
+       "key": "gstin",
+       "header": "Supplier GSTIN",
+       "field": "tax_id"
+      },
+      {
+       "key": "supplier",
+       "header": "Supplier",
+       "field": "counterparty"
+      },
+      {
+       "key": "invoice",
+       "header": "Invoice no.",
+       "field": "reference"
+      },
+      {
+       "key": "date",
+       "header": "Invoice date",
+       "field": "txn_date"
+      },
+      {
+       "key": "taxable",
+       "header": "Taxable value (₹)",
+       "field": "amount_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "igst",
+       "header": "IGST (₹)",
+       "field": "extra.igst_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "cgst",
+       "header": "CGST (₹)",
+       "field": "extra.cgst_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "sgst",
+       "header": "SGST (₹)",
+       "field": "extra.sgst_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "tax",
+       "header": "Total tax (₹)",
+       "field": "tax_paise",
+       "money": true,
+       "total": true
+      },
+      {
+       "key": "page",
+       "header": "Page",
+       "field": "page_no"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "Documents",
+   "blocks": [
+    {
+     "type": "sources",
+     "id": "gst_docs",
+     "title": "Documents relied on"
+    }
+   ]
+  }
+ ]
+}
