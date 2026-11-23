@@ -1,0 +1,21 @@
+{
+  "act": "ITA2025",
+  "act_title": "Income-tax Act, 2025 (applies from tax year 2026-27)",
+  "corpus_version": "2026.11-seed1",
+  "entries": [
+    {
+      "id": "in-ita2025-commencement",
+      "topic": "ita2025_commencement",
+      "section": "1",
+      "title": "Commencement of the Income-tax Act, 2025",
+      "text": "The Income-tax Act, 2025 comes into force on 1 April 2026 and replaces the Income-tax Act, 1961. It uses the single term tax year in place of the earlier previous year and assessment year, and renumbers sections and forms. Provisions of the 1961 Act continue to apply to financial years up to 2025-26.",
+      "keywords": ["Income-tax Act 2025", "new act", "tax year", "commencement", "1 April 2026", "replaces 1961"],
+      "source_url": "https://incometaxindia.gov.in/",
+      "source_publisher": "Income Tax Department, Government of India",
+      "effective_from": "2026-04-01",
+      "effective_to": null,
+      "review_status": "unreviewed – SME must verify",
+      "last_checked": "2026-11-23"
+    }
+  ]
+}

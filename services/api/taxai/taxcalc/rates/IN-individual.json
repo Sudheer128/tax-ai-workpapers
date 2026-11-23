@@ -1,0 +1,63 @@
+{
+  "code": "IN-individual-income-tax",
+  "version": "2026.11-draft1",
+  "status": "draft – SME approval required",
+  "approved_by": null,
+  "notes": "Amounts in rupees. Resident individuals, normal-rate income only. R-01: cannot be released until a CA/tax SME approves this file and the test vectors in tests/test_taxcalc.py.",
+  "years": {
+    "2024-25": {
+      "law": "ITA1961",
+      "old": {
+        "slabs": {
+          "below_60": [[250000, 0], [500000, 5], [1000000, 20], [null, 30]],
+          "60_to_80": [[300000, 0], [500000, 5], [1000000, 20], [null, 30]],
+          "80_plus": [[500000, 0], [1000000, 20], [null, 30]]
+        },
+        "standard_deduction": 50000,
+        "rebate_87a": {"max_income": 500000, "max_rebate": 12500, "marginal_relief": false},
+        "surcharge": [[5000000, 10], [10000000, 15], [20000000, 25], [50000000, 37]],
+        "deductions": {
+          "80C": {"cap": 150000},
+          "80CCD1B": {"cap": 50000},
+          "80D_self": {"cap_by_age": {"below_60": 25000, "60_to_80": 50000, "80_plus": 50000}},
+          "80TTA": {"cap": 10000, "ages": ["below_60"]}
+        }
+      },
+      "new": {
+        "slabs": {"all": [[300000, 0], [700000, 5], [1000000, 10], [1200000, 15], [1500000, 20], [null, 30]]},
+        "standard_deduction": 75000,
+        "rebate_87a": {"max_income": 700000, "max_rebate": 25000, "marginal_relief": true},
+        "surcharge": [[5000000, 10], [10000000, 15], [20000000, 25]],
+        "deductions": {}
+      },
+      "cess_percent": 4
+    },
+    "2025-26": {
+      "law": "ITA1961",
+      "old": {
+        "slabs": {
+          "below_60": [[250000, 0], [500000, 5], [1000000, 20], [null, 30]],
+          "60_to_80": [[300000, 0], [500000, 5], [1000000, 20], [null, 30]],
+          "80_plus": [[500000, 0], [1000000, 20], [null, 30]]
+        },
+        "standard_deduction": 50000,
+        "rebate_87a": {"max_income": 500000, "max_rebate": 12500, "marginal_relief": false},
+        "surcharge": [[5000000, 10], [10000000, 15], [20000000, 25], [50000000, 37]],
+        "deductions": {
+          "80C": {"cap": 150000},
+          "80CCD1B": {"cap": 50000},
+          "80D_self": {"cap_by_age": {"below_60": 25000, "60_to_80": 50000, "80_plus": 50000}},
+          "80TTA": {"cap": 10000, "ages": ["below_60"]}
+        }
+      },
+      "new": {
+        "slabs": {"all": [[400000, 0], [800000, 5], [1200000, 10], [1600000, 15], [2000000, 20], [2400000, 25], [null, 30]]},
+        "standard_deduction": 75000,
+        "rebate_87a": {"max_income": 1200000, "max_rebate": 60000, "marginal_relief": true},
+        "surcharge": [[5000000, 10], [10000000, 15], [20000000, 25]],
+        "deductions": {}
+      },
+      "cess_percent": 4
+    }
+  }
+}
