@@ -21,3 +21,5 @@ redis
 boto3
 faker
 pytest
+numpy
+pillow
