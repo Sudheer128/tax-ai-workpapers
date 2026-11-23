@@ -21,3 +21,4 @@ redis
 boto3
 faker
 pytest
+dnspython
