@@ -1,0 +1,17 @@
+{
+  "name": "@taxai/shared-ts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared TypeScript models, API client and money helpers for the Tax AI web and mobile apps (API contract v1).",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "sideEffects": false,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test src/money.test.ts"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
