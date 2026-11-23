@@ -13,3 +13,4 @@ build/
 storage/
 *.log
 .DS_Store
+.claude/worktrees/
