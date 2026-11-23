@@ -27,7 +27,7 @@ from taxai.docai import quality as qualitymod
 from taxai.docai import similarity
 from taxai.docai import text as textmod
 from taxai.docai.extract import EXTRACTOR, citation_valid, llm_extract
-from taxai.docai.fields import spec
+from taxai.docai.fields import is_critical
 from taxai.docai.models import DocAnomaly, DocInsight
 from taxai.models import AuditEvent, Client, Document, Engagement, ExtractedField, Firm, Page, Transaction
 from taxai.pipeline import stage
@@ -159,6 +159,15 @@ def near_duplicates(db, doc, state):
     resolved = _audit_exists(db, doc.id, "document.duplicate_resolved") or doc.version_of is not None
     if not resolved:
         doc.duplicate_of = None  # recomputed below; exact duplicates never reach the pipeline
+    elif doc.version_of is not None and doc.duplicate_of is not None:
+        # A person linked this document as a revision (version_of). A leftover near-duplicate link to
+        # the same document, or to an older document that already has a newer version (it is
+        # superseded, e.g. the original of the version chain), is answered by that decision; holding
+        # the rows would leave no live statement at all. A link to any other live document stays.
+        dup = doc.duplicate_of
+        if dup == doc.version_of or db.scalar(select(Document.id).where(
+                Document.version_of == dup, Document.status.notin_(["rejected"])).limit(1)) is not None:
+            doc.duplicate_of = None
     similar = []
     if ins.minhash and doc.doc_type not in (None, "unknown"):
         rows = db.execute(
@@ -307,8 +316,7 @@ def confidence_routing(db, doc, state):
             continue
         why = []
         has_value = any(v is not None for v in (f.value_text, f.value_paise, f.value_date))
-        sp = spec(doc.doc_type, f.field_key)
-        critical = f.critical or bool(sp and sp.critical)
+        critical = f.critical or is_critical(doc.doc_type, f.field_key)
         if critical and not f.critical:
             f.critical = True
         if critical:
@@ -320,7 +328,10 @@ def confidence_routing(db, doc, state):
                 why.append("read by OCR")
             if f.field_key in flagged_keys:
                 why.append("involved in a consistency hint")
-            if has_value and _citation_ok(f, pages_by_no) is False:
+            # a derived value (e.g. FY from the printed AY) cites the value it was derived from, so
+            # its box holds that source value, not the result; computed totals have no box at all
+            derived = f.extractor in ("derived", "computed")
+            if has_value and not derived and _citation_ok(f, pages_by_no) is False:
                 why.append("evidence region does not contain the value")
             # Spreadsheets/CSV/JSON have row/cell provenance (snippet) instead of a page box.
             structured = not (doc.mime == "application/pdf" or doc.mime.startswith("image/"))

@@ -28,9 +28,14 @@ TAN_RE = r"[A-Z]{4}[0-9]{5}[A-Z]"
 GSTIN_RE = r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
 
 S = FieldSpec
+# Keys follow the canonical parser keys (docs/open-items/parsers.md, `taxai.parsers.registry`) wherever both
+# describe the same value, so stage 62 can recover a canonical critical field the parser missed and stage 75
+# routes it under the same name. Criticality of a key the parser publishes is the parser's (see
+# `critical_keys`); the flags below mirror it. Keys only this catalogue knows (e.g. `itc_available`,
+# investment proofs) keep their own flag.
 FIELD_SPECS: dict[str, list[FieldSpec]] = {
     "bank_statement": [
-        S("account_number", "id", True, ("Account Number", "Account No.", "Account No", "A/c No.", "A/c No",
+        S("account_masked", "id", True, ("Account Number", "Account No.", "Account No", "A/c No.", "A/c No",
                                           "खाता संख्या", "खाते क्रमांक", "கணக்கு எண்", "ખાતા નંબર"), r"[0-9X*]{6,20}"),
         S("opening_balance", "money", True, ("Opening Balance", "Balance B/F", "Opening Bal", "प्रारंभिक शेष",
                                              "सुरुवातीची शिल्लक", "தொடக்க இருப்பு", "શરૂઆતની બાકી")),
@@ -43,15 +48,15 @@ FIELD_SPECS: dict[str, list[FieldSpec]] = {
         S("employer_tan", "id", True, ("TAN of the Deductor", "TAN of Employer", "TAN of Deductor"), TAN_RE),
         S("employee_pan", "id", True, ("PAN of the Employee", "PAN of Employee", "Employee PAN"), PAN_RE),
         S("gross_salary", "money", True, ("Gross Salary", "Gross Total Salary")),
-        S("tds_deducted", "money", True, ("Total Tax Deducted", "Tax Deducted at Source", "TDS Deducted")),
-        S("taxable_income", "money", False, ("Total Taxable Income", "Taxable Income")),
-        S("assessment_year", "text", False, ("Assessment Year",)),
+        S("tds_total", "money", True, ("Total Tax Deducted", "Tax Deducted at Source", "TDS Deducted")),
+        S("total_taxable_income", "money", False, ("Total Taxable Income", "Taxable Income")),
+        S("assessment_year", "text", True, ("Assessment Year",)),
     ],
     "invoice": [
         S("invoice_number", "id", True, ("Invoice No.", "Invoice No", "Invoice Number", "Bill No."), r"[A-Z0-9/\-]{1,30}"),
         S("invoice_date", "date", True, ("Invoice Date", "Date of Invoice", "Bill Date")),
         S("supplier_gstin", "id", True, ("Supplier GSTIN", "GSTIN/UIN", "GSTIN"), GSTIN_RE),
-        S("taxable_value", "money", False, ("Taxable Value", "Sub Total", "Subtotal")),
+        S("taxable_value", "money", True, ("Taxable Value", "Sub Total", "Subtotal")),
         S("tax_amount", "money", False, ("Total Tax", "GST Amount", "Tax Amount")),
         S("total_amount", "money", True, ("Grand Total", "Invoice Total", "Total Amount", "Amount Payable")),
     ],
@@ -59,7 +64,7 @@ FIELD_SPECS: dict[str, list[FieldSpec]] = {
         S("gross_earnings", "money", True, ("Gross Earnings", "Total Earnings", "Gross Pay")),
         S("total_deductions", "money", False, ("Total Deductions",)),
         S("net_pay", "money", True, ("Net Pay", "Net Salary", "Take Home")),
-        S("pay_period", "text", False, ("Pay Period", "Salary for the month of")),
+        S("pay_period", "text", True, ("Pay Period", "Salary for the month of")),
     ],
     "rent_receipt": [
         S("rent_amount", "money", True, ("Rent Amount", "Rent of", "Sum of")),
@@ -69,24 +74,27 @@ FIELD_SPECS: dict[str, list[FieldSpec]] = {
     ],
     "form26as": [
         S("pan", "id", True, ("Permanent Account Number (PAN)", "PAN"), PAN_RE),
-        S("total_tds", "money", True, ("Total Tax Deducted", "Total TDS", "Total Amount of Tax Deducted")),
+        S("financial_year", "text", True, ("Financial Year",)),
+        S("total_tds", "money", False, ("Total Tax Deducted", "Total TDS", "Total Amount of Tax Deducted")),
         S("assessment_year", "text", False, ("Assessment Year",)),
     ],
     "ais": [
         S("pan", "id", True, ("PAN",), PAN_RE),
+        S("financial_year", "text", True, ("Financial Year",)),
         S("total_tds", "money", False, ("Total TDS", "TDS/TCS Total")),
     ],
     "tis": [
         S("pan", "id", True, ("PAN",), PAN_RE),
+        S("financial_year", "text", True, ("Financial Year",)),
     ],
     "gstr2b": [
         S("gstin", "id", True, ("GSTIN",), GSTIN_RE),
-        S("return_period", "text", False, ("Return Period", "Tax Period")),
+        S("return_period", "text", True, ("Return Period", "Tax Period")),
         S("itc_available", "money", True, ("Total ITC Available", "Net ITC Available", "ITC Available")),
     ],
     "capital_gains": [
-        S("total_ltcg", "money", True, ("Total Long Term Capital Gain", "Long Term Capital Gain", "Total LTCG", "LTCG")),
-        S("total_stcg", "money", True, ("Total Short Term Capital Gain", "Short Term Capital Gain", "Total STCG", "STCG")),
+        S("ltcg_total", "money", True, ("Total Long Term Capital Gain", "Long Term Capital Gain", "Total LTCG", "LTCG")),
+        S("stcg_total", "money", True, ("Total Short Term Capital Gain", "Short Term Capital Gain", "Total STCG", "STCG")),
     ],
     "investment_proof": [
         S("amount", "money", True, ("Premium Amount", "Amount Paid", "Contribution Amount", "Total Premium")),
@@ -94,11 +102,11 @@ FIELD_SPECS: dict[str, list[FieldSpec]] = {
         S("section", "text", False, ("Eligible under Section", "Section")),
     ],
     "ledger": [
-        S("opening_balance", "money", False, ("Opening Balance",)),
-        S("closing_balance", "money", False, ("Closing Balance",)),
+        S("opening_balance", "money", True, ("Opening Balance",)),
+        S("closing_balance", "money", True, ("Closing Balance",)),
     ],
-    "purchase_register": [S("total_taxable_value", "money", False, ("Total Taxable Value", "Total"))],
-    "sales_register": [S("total_taxable_value", "money", False, ("Total Taxable Value", "Total"))],
+    "purchase_register": [S("total_taxable_value", "money", True, ("Total Taxable Value", "Total"))],
+    "sales_register": [S("total_taxable_value", "money", True, ("Total Taxable Value", "Total"))],
 }
 del S
 
@@ -111,18 +119,32 @@ def spec(doc_type: str | None, key: str) -> FieldSpec | None:
     return next((s for s in specs_for(doc_type) if s.key == key), None)
 
 
-def critical_keys(doc_type: str | None) -> list[str]:
-    """Critical keys for a type. When a deterministic parser exists for the type, its published
-    field list is authoritative (canonical keys); our catalogue covers types without a parser."""
+def _parser_expected(doc_type: str | None) -> dict[str, bool]:
     try:
         import importlib
         reg = importlib.import_module("taxai.parsers.registry")
-        expected = reg.expected_fields(doc_type) if doc_type else {}
-        if expected:
-            return [k for k, critical in expected.items() if critical]
+        return reg.expected_fields(doc_type) if doc_type else {}
     except Exception:  # parsers not installed: our catalogue is authoritative
-        pass
-    return [s.key for s in specs_for(doc_type) if s.critical]
+        return {}
+
+
+def critical_keys(doc_type: str | None) -> list[str]:
+    """Critical keys for a type. When a deterministic parser exists for the type, its published
+    field list is authoritative (canonical keys and their criticality). Critical keys of our catalogue
+    that the parser does not publish at all (a value only this catalogue knows, e.g. GSTR-2B
+    `itc_available`) stay critical too, so nothing that used to need a reviewer silently stops needing one."""
+    expected = _parser_expected(doc_type)
+    keys = [k for k, critical in expected.items() if critical]
+    return keys + [s.key for s in specs_for(doc_type) if s.critical and s.key not in expected and s.key not in keys]
+
+
+def is_critical(doc_type: str | None, key: str) -> bool:
+    """Same rule as `critical_keys` for a single key (used by stage 75 routing)."""
+    expected = _parser_expected(doc_type)
+    if key in expected:
+        return expected[key]
+    sp = spec(doc_type, key)
+    return bool(sp and sp.critical)
 
 
 # ---------------------------------------------------------------- normalisation & parsing
@@ -226,6 +248,31 @@ def parse_id(raw: str | None, pattern: str | None = None) -> str | None:
         m = re.search(pattern, v)
         return m.group(0) if m else None
     return v or None
+
+
+_PERIOD_RE = re.compile(r"^(\d{4})-(\d{2})$")
+_MONTH_NAMES = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                "november", "december"]
+
+
+def text_forms(value: str | None) -> list[str]:
+    """Normalised forms under which a canonical text value may be printed. Parsers store a month period
+    canonically as `YYYY-MM` (salary slip `pay_period`, GSTR-2B `return_period`); the document prints it as
+    "April 2025", "Apr-25", "04/2025" or "042025". Every other value is matched as itself."""
+    v = norm_text(value)
+    m = _PERIOD_RE.match(str(value or "").strip())
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return [v] if v else []
+    y, mm = m.group(1), m.group(2)
+    name = _MONTH_NAMES[int(mm) - 1]
+    return [v] + [norm_text(x) for x in (f"{name} {y}", f"{name[:3]} {y}", f"{name[:3]} {y[2:]}", f"{mm}/{y}",
+                                          f"{mm}{y}", f"{y}{mm}")]
+
+
+def text_in(value: str | None, haystack: str | None) -> bool:
+    """Is a text/id value (in any of its printed forms) contained in `haystack`?"""
+    h = norm_text(haystack)
+    return bool(h) and any(f and f in h for f in text_forms(value))
 
 
 def values_equal(data_type: str, a, b) -> bool:

@@ -11,6 +11,7 @@ Blocking: thresholds (configurable) + regression against the last stored run of 
 """
 import logging
 import mimetypes
+import re
 import uuid
 from collections import defaultdict
 
@@ -18,8 +19,8 @@ from taxai.docai import ENGINE_VERSION, engine
 from taxai.docai import classify as classifymod
 from taxai.docai import text as textmod
 from taxai.docai.extract import citation_valid
-from taxai.docai.fields import (DATE_PATTERNS, ascii_digits, norm_text, parse_date, parse_money, specs_for,
-                                values_equal)
+from taxai.docai.fields import (DATE_PATTERNS, ascii_digits, critical_keys, parse_date, parse_money, specs_for,
+                                text_in, values_equal)
 from taxai.evals.gold import GoldDoc, load
 
 log = logging.getLogger("taxai.evals")
@@ -62,15 +63,32 @@ def in_source(data_type: str, value, text: str) -> bool:
     if value is None:
         return False
     if data_type == "money":
-        for tok in ascii_digits(text).replace(":", " ").split():
+        t = ascii_digits(text)
+        # whitespace tokens ("1,23,456.00") and numbers inside delimited rows ("Opening Balance,345238.50")
+        toks = t.replace(":", " ").split() + _NUM_RE.findall(t) + re.split(r"[\s,;|^]+", t)
+        for tok in toks:
             p = parse_money(tok)
             if p is not None and abs(p) == abs(int(value)):
                 return True
         return False
     if data_type == "date":
         t = ascii_digits(text)
+        if value.isoformat() in t:  # spreadsheet cells hold ISO datetimes ("2025-04-01T00:00:00")
+            return True
         return any(parse_date(m.group(0)) == value for pat in DATE_PATTERNS for m in pat.finditer(t))
-    return norm_text(str(value)) in norm_text(text)
+    return text_in(str(value), text)
+
+
+_NUM_RE = re.compile(r"\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d+(?:\.\d+)?")
+NOT_READ = ("derived", "computed")  # labelled deterministic results, not claims about the document text
+
+
+def _structured_ref(f: dict) -> str | None:
+    """Row/cell provenance of a CSV/XLSX/JSON/TXT value: the snippet is "[Sheet!B12] <cell text>"."""
+    sn = f.get("snippet") or ""
+    if f.get("page_no") is None and sn.startswith("[") and "]" in sn:
+        return sn[sn.index("]") + 1:]
+    return None
 
 
 def evaluate_doc(gd: GoldDoc) -> dict:
@@ -89,7 +107,8 @@ def evaluate_doc(gd: GoldDoc) -> dict:
     for f in fields:
         if _pred_value(f) is not None and f["field_key"] not in by_key:
             by_key[f["field_key"]] = f
-    critical = set(gd.critical) if gd.critical is not None else {s.key for s in specs_for(gd.doc_type) if s.critical}
+    # the same criticality rule the pipeline routes with (canonical parser keys first)
+    critical = set(gd.critical) if gd.critical is not None else set(critical_keys(gd.doc_type))
     spec_types = {s.key: s.data_type for s in specs_for(gd.doc_type)}
     gold_keys = [k for k in spec_types if _truth_value(gd, k) is not None]
     rows = []
@@ -101,7 +120,12 @@ def evaluate_doc(gd: GoldDoc) -> dict:
     cites, halluc = [], []
     for k, p in by_key.items():
         dt = p.get("data_type") or spec_types.get(k, "text")
-        if p.get("page_no") in pages_by_no and p.get("bbox"):
+        if p.get("extractor") in NOT_READ:
+            continue  # computed totals / derived years are labelled as such and not scored as citations
+        cell = _structured_ref(p)
+        if cell is not None:  # structured file: the cited cell must hold the value (same rule as stage 75)
+            cites.append(in_source(dt, _pred_value(p), cell))
+        elif p.get("page_no") in pages_by_no and p.get("bbox"):
             cites.append(bool(citation_valid(dt, p.get("value_text"), p.get("value_paise"), p.get("value_date"),
                                              pages_by_no[p["page_no"]], p["bbox"])))
         else:

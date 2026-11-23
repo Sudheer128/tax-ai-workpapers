@@ -197,7 +197,17 @@ def test_F012_high_confidence_parser_value_auto_unless_inconsistent(firm):
 
 def test_F012_review_queue_and_field_review_actions_are_audited(app, firm):
     a, eid = firm
-    d = upload(a, eid, "stmt.pdf", pdf_pages([BANK[3]]))
+    # Since the parsers merged, the deterministic bank parser reads these values (0.97) instead of the LLM
+    # fallback (0.85). A firm threshold above that keeps every critical value in the review queue, and the
+    # statement is summary-only (no transaction table) so nothing but the fields holds it for review.
+    import uuid
+    from taxai.db import tenant_session
+    from taxai.models import Firm
+    with tenant_session(uuid.UUID(a.firm_id)) as db:
+        f = db.get(Firm, uuid.UUID(a.firm_id))
+        f.settings = {**(f.settings or {}), "docai_critical_threshold": 0.99}
+    summary_only = [ln for ln in BANK[3] if not ln[:2].isdigit() and not ln.startswith("Date")]
+    d = upload(a, eid, "stmt.pdf", pdf_pages([summary_only]))
     queue = a.get(f"/v1/engagements/{eid}/review-queue").json()
     assert queue and queue[0]["critical"] and queue[0]["document"]["id"] == d["id"]
     crit = [q["critical"] for q in queue]
@@ -214,8 +224,8 @@ def test_F012_review_queue_and_field_review_actions_are_audited(app, firm):
     assert ev["before"]["value_paise"] == 12345600 and ev["after"]["value_paise"] == 12345700
     assert ev["actor_id"] == a.user_id and ev["before"]["bbox"] == cb["bbox"]
     assert a.patch(f"/v1/fields/{fs['opening_balance']['id']}", json={"action": "confirm"}).json()["status"] == "confirmed"
-    assert a.patch(f"/v1/fields/{fs['account_number']['id']}", json={"action": "reject"}).status_code == 422
-    assert a.patch(f"/v1/fields/{fs['account_number']['id']}",
+    assert a.patch(f"/v1/fields/{fs['account_masked']['id']}", json={"action": "reject"}).status_code == 422
+    assert a.patch(f"/v1/fields/{fs['account_masked']['id']}",
                    json={"action": "reject", "reason": "masked on statement"}).json()["status"] == "rejected"
     for f in fields_of(a, d["id"]).values():
         if f["status"] == "needs_review":
@@ -225,7 +235,7 @@ def test_F012_review_queue_and_field_review_actions_are_audited(app, firm):
     a.post(f"/v1/documents/{d['id']}/retry")
     after = fields_of(a, d["id"])
     assert after["closing_balance"]["status"] == "corrected" and after["closing_balance"]["value_paise"] == 12345700
-    assert after["account_number"]["status"] == "rejected"
+    assert after["account_masked"]["status"] == "rejected"
 
 
 def test_F012_threshold_is_configurable_per_firm(firm):

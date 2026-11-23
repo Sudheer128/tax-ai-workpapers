@@ -49,8 +49,10 @@ class Form26ASParser(Parser):
                                        bbox=f.bbox, snippet=f.snippet))
         elif ay and not fy:
             f = res.field("assessment_year")
+            # derived (FY = AY - 1): the box cites the printed assessment year it came from
             res.fields.append(FieldOut("financial_year", "text", value_text=ay_to_fy(ay), confidence=f.confidence,
-                                       page_no=f.page_no, bbox=f.bbox, snippet=f.snippet))
+                                       page_no=f.page_no, bbox=f.bbox, snippet=f"derived: from {f.snippet}"[:500],
+                                       extractor="derived"))
         elif fy and ay and fy_to_ay(fy) != ay:
             res.warn("period_inconsistent", f"financial year {fy} does not match assessment year {ay}")
             res.downgrade("financial_year")
@@ -116,6 +118,9 @@ class Form26ASParser(Parser):
         pdf_field(res, src, "financial_year", r"Financial\s+Year\s*:?\s*(20\d{2}\s*-\s*\d{2,4})", "year")
         pdf_field(res, src, "assessment_year", r"Assessment\s+Year\s*:?\s*(20\d{2}\s*-\s*\d{2,4})", "year")
         pdf_field(res, src, "tax_year", r"Tax\s+Year\s*:?\s*(20\d{2}\s*-\s*\d{2,4})", "year")
+        # a printed grand total ("Total Tax Deducted: 1,12,320.00") is read with its evidence box; the row
+        # sum is then a cross-check (below) instead of a computed substitute
+        pdf_field(res, src, "total_tds", r"^\s*Total\s+Tax\s+Deducted\s*(?:\(Rs\.?\))?\s*:\s*(-?[\d,]+\.\d{2})\s*$", "money")
         markers = []
         for h in src.doc.search_all(r"Deductor\s+\d+\s*:\s*(.+?)\s+TAN\s*:\s*([A-Z]{4}\d{5}[A-Z])", 0):
             m = re.search(r"Deductor\s+\d+\s*:\s*(.+?)\s+TAN\s*:\s*([A-Z]{4}\d{5}[A-Z])", h.text)
@@ -158,7 +163,12 @@ class Form26ASParser(Parser):
             check_equal(res, "totals_mismatch", f"deductor {d['tan']} total tax deducted", d["tds"],
                         sum(t.tax_paise or 0 for t in rows))
         if res.transactions:
-            add_computed(res, "total_tds", sum(t.tax_paise or 0 for t in res.transactions), "sum of TDS rows")
+            rows_tds = sum(t.tax_paise or 0 for t in res.transactions)
+            printed = res.field("total_tds")
+            if printed is None:
+                add_computed(res, "total_tds", rows_tds, "sum of TDS rows")
+            else:
+                check_equal(res, "totals_mismatch", "total tax deducted", printed.value_paise, rows_tds)
             add_computed(res, "total_amount_paid", sum(t.amount_paise for t in res.transactions), "sum of amount rows")
         if any(w.startswith("totals_mismatch") for w in res.warnings):
             res.downgrade("total_tds")

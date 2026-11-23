@@ -79,12 +79,12 @@ def test_AI02_value_requires_verbatim_quote_found_in_document():
     pages = pages_of(pdf_pages([STATEMENT]))
     lying = [{"field_key": "closing_balance", "value": "9,99,999.00", "quote": "Closing Balance: 9,99,999.00", "page_no": 1},
              {"field_key": "opening_balance", "value": "2,00,000.00", "quote": "Opening Balance: 1,00,000.00", "page_no": 1},
-             {"field_key": "account_number", "value": None, "quote": None, "page_no": None}]
+             {"field_key": "account_masked", "value": None, "quote": None, "page_no": None}]
     with offline_handler("extract_fields", _handler(lying)):
         out = {f["field_key"]: f for f in llm_extract(FIRM, "bank_statement", pages,
-                                                         ["closing_balance", "opening_balance", "account_number"])}
+                                                         ["closing_balance", "opening_balance", "account_masked"])}
     # invented quote -> null; value that disagrees with its quote -> null; nothing found -> null
-    for k in ("closing_balance", "opening_balance", "account_number"):
+    for k in ("closing_balance", "opening_balance", "account_masked"):
         assert out[k]["value_paise"] is None and out[k]["value_text"] is None and out[k]["confidence"] == 0
     assert "not found" in out["closing_balance"]["note"] and "not supported" in out["opening_balance"]["note"]
 
@@ -109,9 +109,9 @@ def test_T011_extraction_prompt_is_redacted_and_restored():
         seen["text"] = messages[0]["content"]
         ph = re.search(r"Account Number: (\[ACCOUNT_\d+\])", seen["text"]).group(1)
         return gateway.AIResult(data={"fields": [
-            {"field_key": "account_number", "value": ph, "quote": f"Account Number: {ph}", "page_no": 1}]})
+            {"field_key": "account_masked", "value": ph, "quote": f"Account Number: {ph}", "page_no": 1}]})
     with offline_handler("extract_fields", spy):
-        f = llm_extract(FIRM, "bank_statement", pages, ["account_number"])[0]
+        f = llm_extract(FIRM, "bank_statement", pages, ["account_masked"])[0]
     assert "50100123456789" not in seen["text"] and "ABCPK1234F" not in seen["text"]
     assert f["value_text"] == "50100123456789" and f["bbox"]
 

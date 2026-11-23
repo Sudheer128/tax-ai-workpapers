@@ -105,10 +105,10 @@ def arithmetic(doc_type: str, fields: dict[str, dict], txns: list[dict]) -> list
             out.append(hint("totals", f"Gross earnings minus deductions is {rupees(expected)}, but net pay shows "
                             f"{rupees(v('net_pay'))}. Please verify.", f.get("page_no"), f.get("bbox"), ["net_pay"],
                             expected_paise=expected, shown_paise=v("net_pay")))
-    if doc_type == "form16" and None not in (v("gross_salary"), v("tds_deducted")) and v("tds_deducted") > v("gross_salary"):
-        f = fields["tds_deducted"]
+    if doc_type == "form16" and None not in (v("gross_salary"), v("tds_total")) and v("tds_total") > v("gross_salary"):
+        f = fields["tds_total"]
         out.append(hint("totals", "Tax deducted is larger than gross salary, which is unusual. Please verify.",
-                        f.get("page_no"), f.get("bbox"), ["tds_deducted", "gross_salary"]))
+                        f.get("page_no"), f.get("bbox"), ["tds_total", "gross_salary"]))
     return out
 
 

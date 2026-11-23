@@ -111,3 +111,15 @@ def test_F057_eval_api_admin_only(app):
     assert r.status_code == 200 and r.json()["passed"] is True and "per_document" not in r.json()["breakdown"]
     latest = prep.get("/v1/evals/latest?pack=builtin").json()
     assert latest["id"] == r.json()["id"] and latest["metrics"]["critical_field_accuracy"] == 1.0
+
+
+def test_F057_synthetic_eval_pack_scored_with_canonical_parser_keys(test_database):
+    """The `eval` pack from taxai.synthetic (PDF, CSV, XLSX, JSON, TXT) runs through the same parser registry
+    and docai code as stages 60/62. Truth uses the canonical parser keys; structured files are cited by
+    row/cell, computed/derived values are not scored as citations."""
+    out = harness.run_pack("eval", db=None, store=False)
+    m = out["metrics"]
+    assert m["documents"] >= 20 and out["passed"], out["failures"]
+    assert m["critical_field_accuracy"] == 1.0 and m["citation_validity"] == 1.0 and m["hallucination_rate"] == 0.0
+    kinds = {d["file"].rsplit(".", 1)[-1] for d in out["breakdown"]["per_document"]}
+    assert {"pdf", "csv", "xlsx", "json", "txt"} <= kinds

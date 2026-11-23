@@ -14,7 +14,7 @@ import re
 
 from taxai.docai import ENGINE_VERSION
 from taxai.docai.fields import (FieldSpec, looks_like_money, norm_text, parse_date, parse_id, parse_money,
-                                specs_for)
+                                specs_for, text_in)
 
 log = logging.getLogger("taxai.docai")
 
@@ -86,8 +86,7 @@ def citation_valid(data_type: str, value_text, value_paise, value_date, page: di
                 if parse_date(" ".join(toks[k:k + n])) == value_date:
                     return True
         return False
-    v = norm_text(value_text)
-    return bool(v) and v in norm_text(inside)
+    return text_in(value_text, inside)  # canonical periods ("2025-04") also match "April 2025"
 
 
 def _resolve(sp: FieldSpec, model_value, words: list, idx: list[int]):

@@ -138,6 +138,16 @@ def _maybe_ready(c: Ctx, d: Document) -> None:
     """A document held only for field review becomes ready once nothing is left to review."""
     if d.status != "needs_review" or d.duplicate_of is not None or d.doc_type in (None, "unknown"):
         return
+    # Review-class parser warnings (totals mismatch, unparsed rows, period problems: `parse:<code>: ...`
+    # flags from stage 60) are not fields; confirming the fields does not answer them, so such a document
+    # stays in review (its transactions must not count as verified, e.g. for tax-software exports).
+    try:
+        from taxai.parsers.stages import FLAG_PREFIX, REVIEW_CODES
+    except Exception:  # parsers not installed
+        FLAG_PREFIX, REVIEW_CODES = "parse:", set()
+    if any(str(fl).startswith(FLAG_PREFIX) and str(fl)[len(FLAG_PREFIX):].split(":", 1)[0] in REVIEW_CODES
+           for fl in d.quality_flags or []):
+        return
     left = c.db.scalar(select(func.count()).select_from(ExtractedField).where(
         ExtractedField.document_id == d.id, ExtractedField.status == "needs_review"))
     if left == 0:

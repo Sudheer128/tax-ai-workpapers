@@ -111,7 +111,9 @@ def fake_parse_stage(rows_by_file: dict, fields_by_file: dict | None = None):
         if not name.startswith("fakeparse_"):
             return
         db.execute(delete(Transaction).where(Transaction.document_id == doc.id))
-        db.execute(delete(ExtractedField).where(ExtractedField.document_id == doc.id, ExtractedField.extractor == "fake"))
+        # stands in for stage 60: replace whatever the real parsers (same order, run first) wrote for this file
+        db.execute(delete(ExtractedField).where(ExtractedField.document_id == doc.id,
+                                                ExtractedField.extractor.in_(("fake", "parser", "computed", "derived"))))
         page = (state.get("pages") or [{}])[0]
         words = page.get("words") or []
         for i, (dt, desc, amt, direction, bal) in enumerate(rows_by_file.get(name, [])):

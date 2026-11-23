@@ -5,7 +5,7 @@ On-disk pack = a directory with the files plus `truth.json`:
   "pack": "my-pack",
   "documents": [
     {"file": "stmt.pdf", "doc_type": "bank_statement", "language": "en",
-     "fields": {"closing_balance": "1,23,456.00", "account_number": "50100123456789"},
+     "fields": {"closing_balance": "1,23,456.00", "account_masked": "50100123456789"},
      "critical": ["closing_balance"]}            # optional; default = catalogue critical fields
   ]
 }
@@ -64,13 +64,13 @@ BUILTIN = [
      ["Sample Bank Ltd - Statement of Account", "Account Holder: Ravi Kumar", "Account Number: 50100123456789",
       "IFSC Code: SAMP0001234", "Statement Period: 01/04/2025 to 30/04/2025", "Opening Balance: 1,00,000.00",
       *_bank_rows(), "Closing Balance: 1,23,456.00", "Page 1 of 1"],
-     {"account_number": "50100123456789", "opening_balance": "1,00,000.00", "closing_balance": "1,23,456.00"}),
+     {"account_masked": "50100123456789", "opening_balance": "1,00,000.00", "closing_balance": "1,23,456.00"}),
     ("form16_en.pdf", "form16", "en",
      ["FORM NO. 16", "Certificate under section 203 of the Income-tax Act, 1961", "Part A",
       "TAN of the Deductor: MUMA12345B", "PAN of the Employee: ABCPK1234F", "Assessment Year 2026-27",
       "Gross Salary: 12,50,000.00", "Total Taxable Income: 11,00,000.00", "Total Tax Deducted: 1,12,320.00"],
      {"employer_tan": "MUMA12345B", "employee_pan": "ABCPK1234F", "gross_salary": "12,50,000.00",
-      "tds_deducted": "1,12,320.00"}),
+      "tds_total": "1,12,320.00"}),
     ("invoice_en.pdf", "invoice", "en",
      ["TAX INVOICE", "Invoice No: INV/2025/0042", "Invoice Date: 15/05/2025", "Supplier GSTIN: 27ABCDE1234F1Z5",
       "Bill To: Ravi Kumar", "HSN 9983 Consulting services", "Taxable Value: 50,000.00", "Total Tax: 9,000.00",
@@ -96,7 +96,7 @@ BUILTIN = [
     ("capital_gains_en.pdf", "capital_gains", "en",
      ["Capital Gains Statement FY 2025-26", "ISIN INE000A01010 Equity units realised",
       "Total Long Term Capital Gain: 1,50,000.00", "Total Short Term Capital Gain: 40,000.00"],
-     {"total_ltcg": "1,50,000.00", "total_stcg": "40,000.00"}),
+     {"ltcg_total": "1,50,000.00", "stcg_total": "40,000.00"}),
     ("premium_receipt_en.pdf", "investment_proof", "en",
      ["Premium Receipt", "Sample Life Insurance Co.", "Policy Number: LI-12345678", "Premium Amount: 50,000.00",
       "Eligible under Section 80C"],
@@ -111,17 +111,17 @@ MULTILINGUAL = [
     ("bank_statement_hi.pdf", "bank_statement", "hi",
      ["खाता विवरण - नमूना बैंक", "खाता संख्या: 50100987654321", "यह आपके खाते का विवरण है और शेष राशि नीचे है",
       "प्रारंभिक शेष: 50,000.00", "अंतिम शेष: 62,500.00"],
-     {"account_number": "50100987654321", "opening_balance": "50,000.00", "closing_balance": "62,500.00"}),
+     {"account_masked": "50100987654321", "opening_balance": "50,000.00", "closing_balance": "62,500.00"}),
     ("bank_statement_mr.pdf", "bank_statement", "mr",
      ["बँक खाते उतारा", "खाते क्रमांक: 50100555566667", "हा आपल्या खात्याचा उतारा आहे आणि शिल्लक रक्कम खाली आहे",
       "सुरुवातीची शिल्लक: 40,000.00", "अखेरची शिल्लक: 45,250.00"],
-     {"account_number": "50100555566667", "opening_balance": "40,000.00", "closing_balance": "45,250.00"}),
+     {"account_masked": "50100555566667", "opening_balance": "40,000.00", "closing_balance": "45,250.00"}),
     ("bank_statement_ta.pdf", "bank_statement", "ta",
      ["வங்கி கணக்கு அறிக்கை", "கணக்கு எண்: 50100111122223", "தொடக்க இருப்பு: 30,000.00", "இறுதி இருப்பு: 31,500.00"],
-     {"account_number": "50100111122223", "opening_balance": "30,000.00", "closing_balance": "31,500.00"}),
+     {"account_masked": "50100111122223", "opening_balance": "30,000.00", "closing_balance": "31,500.00"}),
     ("bank_statement_gu.pdf", "bank_statement", "gu",
      ["બેંક સ્ટેટમેન્ટ", "ખાતા નંબર: 50100333344445", "શરૂઆતની બાકી: 20,000.00", "અંતિમ બાકી: 22,000.00"],
-     {"account_number": "50100333344445", "opening_balance": "20,000.00", "closing_balance": "22,000.00"}),
+     {"account_masked": "50100333344445", "opening_balance": "20,000.00", "closing_balance": "22,000.00"}),
 ]
 
 
