@@ -79,11 +79,14 @@ def seed_exception(actor, engagement_id, *, kind: str, amount_paise: int, left: 
 def seed_checklist(actor, engagement_id, code: str, label: str, status: str = "missing",
                    waived_reason: str | None = None, required: bool = True) -> str:
     fid = U(actor.firm_id)
+    from helpers import clear_auto_checklist, mark_explicit_checklist
     with tenant_session(fid) as db:
+        clear_auto_checklist(db, U(engagement_id))
         i = ChecklistItem(firm_id=fid, engagement_id=U(engagement_id), code=code, label=label, status=status,
                           waived_reason=waived_reason, required=required)
         db.add(i)
         db.flush()
+        mark_explicit_checklist(i.id)
         return str(i.id)
 
 

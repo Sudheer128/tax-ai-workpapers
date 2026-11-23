@@ -121,7 +121,7 @@ def exception_summary(db: Session, firm_id: uuid.UUID, engagement_id: uuid.UUID,
 
 
 @router.get("/public/share/{token}")
-def public_view(token: str, response: Response, db: Session = Depends(get_db)):
+def public_view(token: str, response: Response, db: Session = Depends(get_db, scope="function")):
     response.headers["X-Robots-Tag"] = "noindex, nofollow"  # never publicly indexable (G-06)
     h = token_hash(token)
     firm_id = db.execute(text("select firm_id from share_link_lookup(:h)"), {"h": h}).scalar()

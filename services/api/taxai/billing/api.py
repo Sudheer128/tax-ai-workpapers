@@ -110,7 +110,7 @@ def verify(body: VerifyIn, c: Ctx = Depends(ctx)):
 
 
 @router.post("/webhooks/razorpay")
-async def webhook(request: Request, db: Session = Depends(get_db)):
+async def webhook(request: Request, db: Session = Depends(get_db, scope="function")):
     raw = await request.body()
     if not Razorpay().verify_webhook(raw, request.headers.get("x-razorpay-signature")):
         raise HTTPException(400, "invalid webhook signature")

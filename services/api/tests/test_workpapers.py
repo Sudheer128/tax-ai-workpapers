@@ -101,10 +101,13 @@ class Seed:
 
     def checklist(self, code, label, status="received", required=True):
         from taxai.models import ChecklistItem
+        from helpers import clear_auto_checklist, mark_explicit_checklist
+        clear_auto_checklist(self.db, self.eng)
         i = ChecklistItem(firm_id=self.firm_id, engagement_id=self.eng, code=code, label=label, required=required,
                           status=status)
         self.db.add(i)
         self.db.flush()
+        mark_explicit_checklist(i.id)
         return i
 
 

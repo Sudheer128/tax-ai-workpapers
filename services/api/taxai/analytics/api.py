@@ -41,7 +41,7 @@ def _browser_opt_out(request: Request) -> bool:
 
 
 @router.post("/analytics/events", status_code=202)
-def ingest_event(body: EventIn, request: Request, db: Session = Depends(get_db)):
+def ingest_event(body: EventIn, request: Request, db: Session = Depends(get_db, scope="function")):
     """Anonymous or signed-in. Unknown events are refused; unknown or unsafe props are dropped."""
     firm_id = None
     try:

@@ -254,7 +254,7 @@ def zoho_connect(redirect: bool = False, c: Ctx = Depends(ctx)):
 
 @router.get("/integrations/zoho/callback")
 def zoho_callback(request: Request, code: str | None = None, state: str | None = None, error: str | None = None,
-                  db: Session = Depends(get_db)):
+                  db: Session = Depends(get_db, scope="function")):
     web = get_settings().web_origin.rstrip("/")
     if error:
         return RedirectResponse(f"{web}/settings/integrations?zoho=denied", status_code=303)
@@ -316,7 +316,7 @@ def rotate_inbox(engagement_id: uuid.UUID, c: Ctx = Depends(ctx)):
 
 
 @router.post("/inbound/email")
-async def inbound_email(request: Request, provider: str = "generic", db: Session = Depends(get_db)):
+async def inbound_email(request: Request, provider: str = "generic", db: Session = Depends(get_db, scope="function")):
     """Provider webhook (no session auth; HMAC-signed). generic: raw MIME body; mailgun: form with body-mime."""
     if provider == "generic":
         raw = await request.body()

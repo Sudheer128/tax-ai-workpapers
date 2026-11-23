@@ -71,7 +71,7 @@ def _load(db: Session, code: str) -> ReferralCode | None:
 
 
 @router.get("/referrals/{code}")
-def open_code(code: str, anon_id: str | None = None, db: Session = Depends(get_db)):
+def open_code(code: str, anon_id: str | None = None, db: Session = Depends(get_db, scope="function")):
     """Public: landing for an invite link. Records a click; reveals only the referrer's display name."""
     rc = _load(db, code)
     if not rc:

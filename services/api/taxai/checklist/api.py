@@ -108,7 +108,7 @@ def patch_item(item_id: uuid.UUID, body: ItemPatch, c: Ctx = Depends(ctx)):
 
 @router.get("/public/tools/checklist")
 def public_checklist(type: str | None = None, fy: str | None = None, client_type: str | None = None,
-                     db: Session = Depends(get_db)):
+                     db: Session = Depends(get_db, scope="function")):
     if not type or not fy:
         return {"supported_types": templates.SUPPORTED_TYPES, "template_version": templates.TEMPLATE_VERSION,
                 "example": "/v1/public/tools/checklist?type=income_tax_salaried&fy=2025-26"}

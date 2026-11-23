@@ -87,3 +87,21 @@ def make_pdf(lines: list[str]) -> bytes:
         page.insert_text((72, y), line, fontsize=10)
         y += 14
     return doc.tobytes()
+
+
+_explicit_checklist_ids: set[str] = set()
+
+
+def clear_auto_checklist(db, engagement_id) -> None:
+    """Remove checklist items auto-seeded on engagement creation (PLATFORM hook), keeping
+    items a test created explicitly, so tests can build an exact checklist."""
+    from sqlalchemy import delete
+    from taxai.models import ChecklistItem
+    q = delete(ChecklistItem).where(ChecklistItem.engagement_id == engagement_id)
+    if _explicit_checklist_ids:
+        q = q.where(ChecklistItem.id.not_in([uuid.UUID(i) for i in _explicit_checklist_ids]))
+    db.execute(q)
+
+
+def mark_explicit_checklist(item_id) -> None:
+    _explicit_checklist_ids.add(str(item_id))

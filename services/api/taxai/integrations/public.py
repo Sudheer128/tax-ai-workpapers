@@ -125,7 +125,7 @@ def _key(request: Request) -> str | None:
 
 
 def need(scope: str):
-    def dep(request: Request, response: Response, db: Session = Depends(get_db)) -> ApiCtx:
+    def dep(request: Request, response: Response, db: Session = Depends(get_db, scope="function")) -> ApiCtx:
         key = _key(request)
         if not key or not key.startswith("txk_"):
             raise HTTPException(401, "API key required", headers={"WWW-Authenticate": "Bearer"})

@@ -134,7 +134,7 @@ def verify_domain(c: Ctx = Depends(ctx)):
 
 
 @router.get("/public/branding")
-def resolve_branding(domain: str, db: Session = Depends(get_db)):
+def resolve_branding(domain: str, db: Session = Depends(get_db, scope="function")):
     """Theme for a verified custom portal domain (used by the web app before login)."""
     d = domain.strip().lower().rstrip(".").split(":")[0]
     hit = _cache.get(d)

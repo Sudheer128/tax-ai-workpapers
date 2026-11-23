@@ -35,7 +35,7 @@ def _demo_ctx(c: Ctx, engagement_id: uuid.UUID):
 
 
 @router.post("/demo/start")
-def start(response: Response, request: Request, body: StartIn | None = None, db: Session = Depends(get_db)):
+def start(response: Response, request: Request, body: StartIn | None = None, db: Session = Depends(get_db, scope="function")):
     """No signup, no MFA: an anonymous synthetic workspace with a client and an engagement."""
     ip = request.client.host if request.client else "?"
     now = time.time()
@@ -81,7 +81,7 @@ def download(engagement_id: uuid.UUID, c: Ctx = Depends(ctx)):
 
 
 @router.get("/public/sample-workbook")
-def sample_workbook(db: Session = Depends(get_db)):
+def sample_workbook(db: Session = Depends(get_db, scope="function")):
     """Free sample evidenced workpaper (synthetic). No signup."""
     from taxai.analytics.events import track
     track(db, "sample_workbook_downloaded", {})
