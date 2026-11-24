@@ -4,7 +4,6 @@ import Link from "next/link";
 import { PublicShell } from "@/components/public-shell";
 import { Button, ErrorBox, SyntheticBanner } from "@/components/ui";
 import { api, saveDownload } from "@/lib/api";
-import { track } from "@/lib/analytics";
 
 export default function SampleWorkbookPage() {
   const [busy, setBusy] = useState(false);
@@ -14,7 +13,6 @@ export default function SampleWorkbookPage() {
     setBusy(true); setErr(null);
     try {
       saveDownload(await api.platform.sampleWorkbook(), "sample-workpaper.xlsx");
-      track("sample_workbook_download");
       setDone(true);
     } catch (e) { setErr(e); } finally { setBusy(false); }
   }

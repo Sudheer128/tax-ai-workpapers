@@ -20,7 +20,7 @@ const PROOF = [
 export default function Landing() {
   return (
     <PublicShell>
-      <TrackView event="landing_view" />
+      <TrackView event="landing_viewed" props={{ screen: "landing" }} />
       <section className="bg-gradient-to-b from-slate-50 to-white">
         <div className="mx-auto grid max-w-6xl gap-10 px-4 py-14 lg:grid-cols-[1.1fr_1fr] lg:items-start">
           <div>

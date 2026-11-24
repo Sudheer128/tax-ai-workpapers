@@ -31,12 +31,17 @@ export function EvidenceProvider({ children }: { children: ReactNode }) {
   );
 }
 
+/** What the viewer needs; a full `Evidence` (GET /evidence/...) or a direct page reference (citations, hints). */
+export type EvidenceViewData = Pick<Evidence, "document_id" | "document_name" | "page_no" | "bbox" | "snippet" | "page_width" | "page_height" | "image_url">
+  & Partial<Pick<Evidence, "available" | "parser_version" | "original_filename">>;
+
 function EvidenceView({ target }: { target: EvidenceTarget }) {
   const isRef = "refType" in target;
-  const ev = useQuery<Evidence>(async () => {
+  const ev = useQuery<EvidenceViewData>(async () => {
     if ("refType" in target) return api.review.evidence(target.refType, target.refId);
     return { document_id: target.documentId, document_name: target.documentName ?? "Source document", page_no: target.pageNo, bbox: target.bbox ?? null,
-      snippet: target.snippet ?? null, page_width: null, page_height: null, image_url: target.pageNo ? api.documents.pageImageUrl(target.documentId, target.pageNo) : null };
+      snippet: target.snippet ?? null, page_width: null, page_height: null,
+      image_url: target.pageNo ? `/v1/documents/${encodeURIComponent(target.documentId)}/pages/${target.pageNo}/image` : null };
   }, [JSON.stringify(target)]);
 
   if (ev.loading) return <Loading label="Opening source…" />;
@@ -48,14 +53,16 @@ function EvidenceView({ target }: { target: EvidenceTarget }) {
       <aside className="space-y-3 text-sm">
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-slate-600">Source file</p>
-          <p className="break-all font-medium text-slate-900">{e.document_name}</p>
-          <p className="text-slate-700">Page {e.page_no ?? "—"}{e.bbox && <> · region [{e.bbox.map((n) => Math.round(n)).join(", ")}] pt</>}</p>
+          <p className="break-all font-medium text-slate-900" data-testid="evidence-document">{e.document_name}</p>
+          {e.original_filename && e.original_filename !== e.document_name && <p className="break-all text-xs text-slate-600">Uploaded as {e.original_filename}</p>}
+          <p className="text-slate-700">{e.page_no ? <>Page {e.page_no}</> : "Row / line reference"}{e.bbox && <> · region [{e.bbox.map((n) => Math.round(n)).join(", ")}] pt</>}</p>
+          {e.parser_version && <p className="text-xs text-slate-600">Parser {e.parser_version}</p>}
         </div>
         <div>
           <p className="text-xs font-medium uppercase tracking-wide text-slate-600">Snippet</p>
           {e.snippet ? <blockquote className="mt-1 rounded border-l-4 border-amber-400 bg-amber-50 px-2 py-1 font-mono text-xs text-slate-900">{e.snippet}</blockquote> : <p className="text-slate-600">No snippet recorded.</p>}
         </div>
-        {!e.bbox && <p className="rounded bg-slate-100 p-2 text-xs text-slate-700">No bounding box recorded for this value, so the whole page is shown. Values without provenance are never guessed.</p>}
+        {!e.bbox && e.image_url && <p className="rounded bg-slate-100 p-2 text-xs text-slate-700">No bounding box recorded for this value, so the whole page is shown. Values without provenance are never guessed.</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" onClick={async () => saveDownload(await api.documents.file(e.document_id), e.document_name)}>Download source file</Button>
           {target.engagementId && <Link className="text-xs font-medium text-brand underline" href={`/app/engagements/${target.engagementId}/documents?doc=${e.document_id}`}>Open in documents</Link>}
@@ -71,7 +78,7 @@ function EvidenceView({ target }: { target: EvidenceTarget }) {
 }
 
 /** Page image (fetched with the session so it works for cookie and demo bearer auth) with the box overlay. */
-export function PageWithBox({ evidence }: { evidence: Evidence }) {
+export function PageWithBox({ evidence }: { evidence: EvidenceViewData }) {
   const [src, setSrc] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(
@@ -81,8 +88,8 @@ export function PageWithBox({ evidence }: { evidence: Evidence }) {
     let url: string | null = null;
     let cancelled = false;
     setSrc(null); setErr(null);
-    const imageUrl = evidence.image_url ?? (evidence.page_no ? api.documents.pageImageUrl(evidence.document_id, evidence.page_no) : null);
-    if (!imageUrl) { setErr("No page image for this document type (e.g. CSV/XLSX). The snippet shows the source row."); return; }
+    const imageUrl = evidence.available === false ? null : evidence.image_url;
+    if (!imageUrl) { setErr("No page image for this source (CSV, XLSX, JSON or text rows). The snippet shows the exact source row."); return; }
     api.raw("GET", imageUrl, { headers: { Accept: "image/*" } })
       .then((r) => r.blob())
       .then((b) => { if (!cancelled) { url = URL.createObjectURL(b); setSrc(url); } })
@@ -104,9 +111,9 @@ export function PageWithBox({ evidence }: { evidence: Evidence }) {
     <div className="relative overflow-auto rounded border border-slate-300 bg-slate-100">
       <div className="relative inline-block">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={src} alt={`Page ${evidence.page_no} of ${evidence.document_name}`} className="block max-w-full" />
+        <img src={src} alt={`Page ${evidence.page_no} of ${evidence.document_name}`} className="block max-w-full" data-testid="evidence-page-image" />
         {b && dims && (
-          <div aria-label="Highlighted source region" role="img"
+          <div aria-label="Highlighted source region" role="img" data-testid="evidence-highlight"
             className="pointer-events-none absolute rounded-sm border-2 border-red-600 bg-yellow-300/30 shadow-[0_0_0_9999px_rgba(15,23,42,0.18)]"
             style={{ left: `${(b[0] / dims.w) * 100}%`, top: `${(b[1] / dims.h) * 100}%`, width: `${((b[2] - b[0]) / dims.w) * 100}%`, height: `${((b[3] - b[1]) / dims.h) * 100}%` }} />
         )}

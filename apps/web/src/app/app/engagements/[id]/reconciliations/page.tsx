@@ -30,7 +30,7 @@ export default function Reconciliations() {
 
   return (
     <div className="space-y-5">
-      <Card title="Run a reconciliation" actions={pack && <span className="text-xs text-slate-700">Rule pack <span className="font-mono">{pack.code}</span> v{pack.version} <Badge tone={pack.status === "approved" ? "green" : "amber"}>{pack.status}</Badge></span>}>
+      <Card title="Run a reconciliation" actions={pack && <span className="text-xs text-slate-700" title={pack.approval_note ?? undefined}>Rule pack <span className="font-mono">{pack.code}</span> v{pack.version} <Badge tone={pack.status === "approved" ? "green" : "amber"}>{pack.status}{pack.sme_approval_required ? " · SME approval pending" : ""}</Badge></span>}>
         <p className="mb-3 text-sm text-slate-700">Matching is deterministic (exact, then tolerance by the year’s rule pack). Re-running on the same inputs gives the same result and the same exception ids.</p>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {RECON_KINDS.map(({ kind, label }) => {
@@ -38,7 +38,7 @@ export default function Reconciliations() {
             return (
               <div key={kind} className="rounded-md border border-slate-200 p-3">
                 <p className="text-sm font-semibold text-slate-900">{label}</p>
-                {l ? <p className="mt-1 text-xs text-slate-700">Last run {fmtDateTime(l.created_at)}<br /><button className="underline" onClick={() => setSel(l.id)}>{l.summary.matched ?? 0} matched</button> · <Link className="underline" href={`${base}/exceptions?kind=${kind}`}>{l.summary.exceptions ?? 0} exceptions</Link></p> : <p className="mt-1 text-xs text-slate-600">Not run yet</p>}
+                {l ? <p className="mt-1 text-xs text-slate-700">Last run {fmtDateTime(l.created_at)}<br /><button className="underline" onClick={() => setSel(l.id)}>{l.summary.matched} matched</button> · <Link className="underline" href={`${base}/exceptions?recon_kind=${kind}`}>{l.summary.exceptions_open} open of {l.summary.exceptions} exceptions</Link></p> : <p className="mt-1 text-xs text-slate-600">Not run yet</p>}
                 {can("write") && <Button className="mt-2" size="sm" onClick={() => run(kind)} busy={running === kind} disabled={!!running}>{l ? "Re-run" : "Run"}</Button>}
               </div>
             );
@@ -49,16 +49,16 @@ export default function Reconciliations() {
 
       <Card title="Run history">
         {runs.loading ? <Loading /> : runs.error ? <ErrorBox error={runs.error} /> : (runs.data ?? []).length === 0 ? <Empty title="No runs yet" /> : (
-          <Table head={["Kind", "When", "Matched", "Exceptions", "Totals", "Rule pack / engine", "Input hash", ""]} caption="Reconciliation runs">
+          <Table head={["Kind", "When", "Matched", "Exceptions", "Totals (left / right / difference)", "Rule pack / engine", "Input hash", ""]} caption="Reconciliation runs">
             {runs.data!.map((r) => (
               <tr key={r.id} className={r.id === sel ? "bg-blue-50" : ""}>
                 <td className={td}>{RECON_KINDS.find((k) => k.kind === r.kind)?.label ?? r.kind}</td>
                 <td className={td}>{fmtDateTime(r.created_at)}</td>
-                <td className={`${td} num`}><button className="underline" onClick={() => setSel(r.id)}>{r.summary.matched ?? 0}</button></td>
-                <td className={`${td} num`}><Link className="underline" href={`${base}/exceptions?kind=${r.kind}`}>{r.summary.exceptions ?? 0}</Link></td>
+                <td className={`${td} num`}><button className="underline" onClick={() => setSel(r.id)}>{r.summary.matched}</button><span className="block text-xs text-slate-600">{r.summary.matched_exact} exact · {r.summary.matched_tolerance} tolerance · {r.summary.matched_manual} manual</span></td>
+                <td className={`${td} num`}><Link className="underline" href={`${base}/exceptions?recon_kind=${r.kind}`}>{r.summary.exceptions}</Link><span className="block text-xs text-slate-600">{r.summary.exceptions_open} open · {r.summary.exceptions_resolved} resolved · {r.summary.exceptions_waived} waived</span></td>
                 <td className={`${td} text-xs`}>
-                  {Object.entries(r.summary).filter(([k, v]) => k.endsWith("_paise") && typeof v === "number").map(([k, v]) => (
-                    <div key={k}>{k.replace(/_paise$/, "").replace(/_/g, " ")}: <Amount paise={v as number} href={`${base}/transactions`} /></div>
+                  {Object.entries(r.summary.legs).map(([name, leg]) => (
+                    <div key={name} className="whitespace-nowrap">{leg.left_label}: <Amount paise={leg.left.total_paise} href={`${base}/transactions`} /> · {leg.right_label}: <Amount paise={leg.right.total_paise} href={`${base}/transactions`} /> · difference <Amount paise={leg.difference_paise} href={`${base}/exceptions?recon_kind=${r.kind}`} /></div>
                   ))}
                 </td>
                 <td className={`${td} text-xs`}><span className="font-mono">{r.rule_pack}</span><br />engine {r.engine_version}</td>
@@ -78,20 +78,21 @@ export default function Reconciliations() {
 function MatchesCard({ run }: { run: ReconRun }) {
   const { engagement: e } = useEngagement();
   const m = useQuery<Match[]>(() => api.recon.matches(run.id), [run.id]);
-  const side = (t: Transaction | undefined, id: string) => t ? (
+  const side = (t: Transaction | null, id: string) => t ? (
     <span><span className="text-xs text-slate-600">{fmtDate(t.txn_date)} · {t.source_kind}</span><br />{t.description}<br /><Amount paise={t.amount_paise} ev={{ refType: "transaction", refId: t.id, label: t.description, engagementId: e.id }} /></span>
   ) : <Amount paise={null} ev={{ refType: "transaction", refId: id, engagementId: e.id }} />;
   return (
     <Card id="matches" title={`Matches — ${RECON_KINDS.find((k) => k.kind === run.kind)?.label} (${fmtDateTime(run.created_at)})`}>
       {m.loading ? <Loading /> : m.error ? <ErrorBox error={m.error} /> : (m.data ?? []).length === 0 ? <Empty title="No matches in this run" /> : (
-        <Table head={["Left", "Right", "Match type", "Amount diff", "Date diff"]} caption="Matched pairs">
+        <Table head={["Left", "Right", "Match type", "Amount diff", "Date diff", "Why"]} caption="Matched pairs">
           {m.data!.map((x) => (
             <tr key={x.id}>
               <td className={td}>{side(x.left_txn, x.left_txn_id)}</td>
               <td className={td}>{side(x.right_txn, x.right_txn_id)}</td>
               <td className={td}><Badge tone={x.match_type === "exact" ? "green" : x.match_type === "manual" ? "violet" : "amber"}>{x.match_type}</Badge></td>
               <td className={`${td} num`}>{formatINR(x.diff_paise)}</td>
-              <td className={`${td} num`}>{x.date_diff_days} d</td>
+              <td className={`${td} num`}>{x.date_diff_days ?? 0} d</td>
+              <td className={`${td} text-xs text-slate-700`}>{x.explanation ?? "—"}</td>
             </tr>
           ))}
         </Table>

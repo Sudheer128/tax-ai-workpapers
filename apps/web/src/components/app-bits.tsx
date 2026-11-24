@@ -1,7 +1,7 @@
 "use client";
 /** Small app-level pieces shared by several screens. */
 import Link from "next/link";
-import type { Client, Engagement, Kpi, Task } from "@taxai/shared-ts";
+import type { Client, Engagement, Kpi, Kpis, Task } from "@taxai/shared-ts";
 import { Badge, StatusChip, Table, td, fmtDate, humanize } from "./ui";
 
 export function TaxLawBadge({ law }: { law: string }) {
@@ -28,9 +28,7 @@ export function EngagementTable({ items, clients }: { items: Engagement[]; clien
 }
 
 export function isOverdue(t: Task): boolean {
-  if (t.overdue !== undefined) return t.overdue;
-  if (!t.due_date || t.status === "done") return false;
-  return t.due_date < new Date().toISOString().slice(0, 10);
+  return t.overdue;
 }
 
 export function TaskTable({ items, memberName, onToggle }: { items: Task[]; memberName: (id: string | null) => string; onToggle?: (t: Task) => void }) {
@@ -49,15 +47,12 @@ export function TaskTable({ items, memberName, onToggle }: { items: Task[]; memb
   );
 }
 
-/** /kpis may return a list or an object; render both. */
-export function normaliseKpis(k: Kpi[] | Record<string, unknown> | undefined): Kpi[] {
+/** GET /kpis returns `{firm: {key: Kpi}, not_computed: {key: reason}}`. */
+export function kpiList(k: Kpis | undefined): (Kpi & { key: string; name: string })[] {
   if (!k) return [];
-  if (Array.isArray(k)) return k;
-  return Object.entries(k).map(([key, v]) => (v && typeof v === "object" && !Array.isArray(v) ? { key, name: humanize(key), ...(v as object) } as Kpi : { key, name: humanize(key), value: v as number | string | null }));
+  return Object.entries(k.firm).map(([key, v]) => ({ ...v, key, name: humanize(key) }));
 }
 export function kpiValue(k: Kpi): string {
-  const v = k.value;
-  if (v === null || v === undefined) return "Not measured";
-  if (typeof v === "number") return k.unit === "%" ? `${v}%` : k.unit ? `${v} ${k.unit}` : String(v);
-  return String(v);
+  if (!k.measured || k.value === null || k.value === undefined) return "Not measured";
+  return `${k.value} ${k.unit}`;
 }

@@ -34,8 +34,10 @@ function MfaForm() {
     e.preventDefault();
     setBusy(true); setErr(null);
     try {
-      if (mode === "enroll") await api.auth.mfaEnable(code.trim());
-      else await api.auth.mfaVerify(code.trim());
+      if (mode === "enroll") {
+        await api.auth.mfaEnable(code.trim());
+        await redeemPendingReferral();
+      } else await api.auth.mfaVerify(code.trim());
       router.push(next);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) router.replace(`/login?expired=1&next=${encodeURIComponent(next)}`);
@@ -54,7 +56,7 @@ function MfaForm() {
               <img src={qr} alt="QR code for your authenticator app" width={220} height={220} className="rounded border border-slate-200" />
               <details className="w-full text-sm">
                 <summary className="cursor-pointer text-slate-700">Can’t scan? Enter the key manually</summary>
-                <code className="mt-2 block break-all rounded bg-slate-100 p-2 font-mono text-sm tracking-wider">{secret}</code>
+                <code data-testid="mfa-secret" className="mt-2 block break-all rounded bg-slate-100 p-2 font-mono text-sm tracking-wider">{secret}</code>
               </details>
             </div>
           )}
@@ -68,6 +70,15 @@ function MfaForm() {
       </form>
     </AuthCard>
   );
+}
+
+/** A referral code remembered at signup is redeemed once the new admin has a full session. */
+async function redeemPendingReferral() {
+  let code: string | null = null;
+  try { code = localStorage.getItem("taxai_referral_code"); } catch { return; }
+  if (!code) return;
+  await api.platform.redeemReferral(code).catch(() => { /* an inactive or own code must not block onboarding */ });
+  try { localStorage.removeItem("taxai_referral_code"); } catch { /* ignore */ }
 }
 
 export default function MfaPage() { return <Suspense><MfaForm /></Suspense>; }

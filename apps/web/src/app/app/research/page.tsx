@@ -12,7 +12,8 @@ function SourceMeta({ s }: { s: ResearchSource }) {
     <span className="flex flex-wrap gap-1 text-xs">
       {s.effective_from && <Badge>from {fmtDate(s.effective_from)}</Badge>}
       {s.effective_to && <Badge tone={expired ? "red" : "slate"}>{expired ? "expired" : "until"} {fmtDate(s.effective_to)}</Badge>}
-      {s.review_status && <Badge tone={s.review_status === "reviewed" || s.review_status === "approved" ? "green" : "amber"}>{s.review_status}</Badge>}
+      <Badge tone={/^(reviewed|approved)/.test(s.review_status) ? "green" : "amber"}>{s.review_status}</Badge>
+      {s.in_force === false && <Badge tone="red">not in force for this year</Badge>}
     </span>
   );
 }
@@ -22,7 +23,7 @@ export default function Research() {
   const [q, setQ] = useState("");
   const [ty, setTy] = useState(years[0]);
   const [hist, setHist] = useState<{ q: string; ty: string; a: ResearchOut }[]>([]);
-  const sources = useQuery<ResearchSource[]>(() => api.ai.researchSources(), []);
+  const sources = useQuery<ResearchSource[]>(() => api.ai.researchSources(ty), [ty]);
   const ask = useAction(async () => { const a = await api.ai.research(q, ty); setHist((h) => [{ q, ty, a }, ...h]); setQ(""); });
 
   return (
@@ -44,19 +45,21 @@ export default function Research() {
             {hist.map((h, i) => (
               <li key={i} className="rounded border border-slate-200 p-3 text-sm">
                 <p className="font-medium">Q ({h.ty}): {h.q}</p>
-                {h.a.abstained || !h.a.citations?.length ? (
-                  <div className="mt-2 rounded bg-slate-50 p-2"><Badge>No cited answer</Badge><p className="mt-1">{h.a.answer || "The curated corpus has no source that answers this for the selected tax year, so no answer is given."}</p></div>
+                {h.a.abstained || h.a.citations.length === 0 ? (
+                  <div className="mt-2 rounded bg-slate-50 p-2"><Badge>No cited answer</Badge><p className="mt-1">{h.a.answer || "The curated corpus has no source that answers this for the selected tax year, so no answer is given."}</p>{h.a.reason && <p className="text-xs text-slate-600">Why: {h.a.reason}</p>}</div>
                 ) : (
                   <div className="mt-2"><AiDraft /><p className="mt-1 whitespace-pre-wrap">{h.a.answer}</p>
                     <ol className="mt-2 space-y-2">
                       {h.a.citations.map((c, j) => (
                         <li key={j} className="rounded border border-slate-200 bg-slate-50 p-2 text-xs">
-                          <p className="font-semibold">[{j + 1}] {c.url ? <a className="underline" href={c.url} target="_blank" rel="noopener noreferrer">{c.title}</a> : c.title} {c.citation && <span className="font-normal">· {c.citation}</span>}</p>
-                          {c.snippet && <p className="mt-1 italic">“{c.snippet}”</p>}
+                          <p className="font-semibold">[{j + 1}] <a className="underline" href={c.source_url} target="_blank" rel="noopener noreferrer">{c.title}</a> <span className="font-normal">· {c.act} s.{c.section} · {c.source_publisher}</span></p>
+                          <p className="mt-1 italic">“{c.cited_text}”</p>
                           <div className="mt-1"><SourceMeta s={c} /></div>
                         </li>
                       ))}
                     </ol>
+                    {h.a.warnings.length > 0 && <ul className="mt-2 list-disc pl-5 text-xs text-amber-900">{h.a.warnings.map((w, k) => <li key={k}>{w}</li>)}</ul>}
+                    <p className="mt-2 text-xs text-slate-600">{h.a.disclaimer} Tax year {h.a.tax_year}{h.a.excluded_not_in_force ? ` · ${h.a.excluded_not_in_force} sources not in force that year were excluded` : ""}.</p>
                   </div>
                 )}
               </li>
@@ -66,7 +69,7 @@ export default function Research() {
         <Card title="Corpus sources">
           {sources.loading ? <Loading /> : sources.error ? <ErrorBox error={sources.error} /> : (
             <Table head={["Source", "Status"]} caption="Research sources">
-              {(sources.data ?? []).map((s, i) => <tr key={s.id ?? i}><td className={td}>{s.url ? <a className="underline" href={s.url} target="_blank" rel="noopener noreferrer">{s.title}</a> : s.title}{s.citation && <span className="block text-xs text-slate-600">{s.citation}</span>}</td><td className={td}><SourceMeta s={s} /></td></tr>)}
+              {(sources.data ?? []).map((s) => <tr key={s.id}><td className={td}><a className="underline" href={s.source_url} target="_blank" rel="noopener noreferrer">{s.title}</a><span className="block text-xs text-slate-600">{s.act} s.{s.section} · corpus {s.corpus_version} · checked {fmtDate(s.last_checked)}</span></td><td className={td}><SourceMeta s={s} /></td></tr>)}
             </Table>
           )}
         </Card>

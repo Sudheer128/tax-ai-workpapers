@@ -25,7 +25,7 @@ const TONE = { good: "bg-emerald-50 text-emerald-900", mid: "bg-white text-slate
 export default function Compare() {
   return (
     <PublicShell>
-      <TrackView event="compare_view" />
+      <TrackView event="landing_viewed" props={{ screen: "compare" }} />
       <div className="mx-auto max-w-6xl px-4 py-12">
         <h1 className="text-3xl font-bold text-slate-900">Excel & manual workpapers vs an evidence-linked workflow</h1>
         <p className="mt-3 max-w-3xl text-lg text-slate-700">Spreadsheets are flexible and familiar, and for small, simple engagements they are often enough. This page sets out, as fairly as we can, where each approach is strong and where it costs reviewer time.</p>

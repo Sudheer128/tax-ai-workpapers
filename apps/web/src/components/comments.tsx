@@ -19,9 +19,9 @@ export function memberName(members: Member[] | undefined, id: string | null | un
   return members?.find((m) => m.user_id === id)?.name ?? "Unknown user";
 }
 
-export function CommentThread({ engagementId, refType, refId, refVersion, documentId, pageNo, compact }:
-  { engagementId: string; refType: string; refId: string; refVersion?: string | null; documentId?: string | null; pageNo?: number | null; compact?: boolean }) {
-  const comments = useQuery<Comment[]>(() => api.platform.comments(refType, refId), [refType, refId]);
+export function CommentThread({ refType, refId, refVersion, documentId, pageNo, compact }:
+  { engagementId?: string; refType: string; refId: string; refVersion?: string | null; documentId?: string | null; pageNo?: number | null; compact?: boolean }) {
+  const comments = useQuery<Comment[]>(() => api.platform.comments({ ref_type: refType, ref_id: refId }), [refType, refId]);
   const members = useMembers();
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<Member[]>([]);
@@ -55,7 +55,7 @@ export function CommentThread({ engagementId, refType, refId, refVersion, docume
     if (!body.trim()) return;
     setBusy(true); setErr(null);
     try {
-      const c = await api.platform.addComment({ engagement_id: engagementId, ref_type: refType, ref_id: refId, ref_version: refVersion ?? null,
+      const c = await api.platform.addComment({ ref_type: refType, ref_id: refId, ref_version: refVersion ?? null,
         document_id: documentId ?? null, page_no: pageNo ?? null, body: body.trim(), mentions: mentions.map((m) => m.user_id) });
       comments.setData((prev) => [...(prev ?? []), c]);
       setBody(""); setMentions([]);
@@ -70,7 +70,7 @@ export function CommentThread({ engagementId, refType, refId, refVersion, docume
           {(comments.data ?? []).length === 0 && <li className="text-sm text-slate-600">No comments yet.</li>}
           {(comments.data ?? []).map((c) => (
             <li key={c.id} className="rounded border border-slate-200 bg-slate-50 p-2 text-sm">
-              <p className="text-xs text-slate-600"><strong className="text-slate-800">{c.author_name ?? memberName(members.data, c.author_id)}</strong> · {fmtDateTime(c.created_at)}{c.page_no ? ` · page ${c.page_no}` : ""}{c.ref_version ? ` · v${c.ref_version}` : ""}</p>
+              <p className="text-xs text-slate-600"><strong className="text-slate-800">{memberName(members.data, c.author_id)}</strong> · {fmtDateTime(c.created_at)}{c.page_no ? ` · page ${c.page_no}` : ""}{c.ref_version ? ` · v${c.ref_version}` : ""}{c.stale && <span className="ml-1 rounded bg-violet-100 px-1 text-violet-800" title={`Made on an earlier version; current is ${c.current_version ?? "newer"}`}>earlier version</span>}</p>
               <p className="whitespace-pre-wrap text-slate-900">{highlightMentions(c.body)}</p>
             </li>
           ))}

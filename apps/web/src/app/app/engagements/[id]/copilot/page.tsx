@@ -1,7 +1,7 @@
 "use client";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
-import type { AskOut, EvidenceSuggestion, ReviewMemo } from "@taxai/shared-ts";
+import type { AskOut, EvidenceSuggestion, MemoSource, ReviewMemo } from "@taxai/shared-ts";
 import { api } from "@/lib/api";
 import { useAction, useQuery } from "@/lib/hooks";
 import { useEngagement } from "@/lib/engagement";
@@ -46,9 +46,10 @@ function Ask() {
               <div className="mt-2 rounded border border-slate-300 bg-slate-50 p-2 text-sm">
                 <Badge>Not found in documents</Badge>
                 <p className="mt-1">{h.a.answer || "The engagement documents don’t contain an answer to this. No answer was guessed."}</p>
+                {h.a.reason && <p className="mt-1 text-xs text-slate-600">Why: {h.a.reason}</p>}
               </div>
             ) : (
-              <div className="mt-2 text-sm"><AiDraft /><p className="mt-1 whitespace-pre-wrap">{h.a.answer}</p><Citations items={h.a.citations} engagementId={e.id} /></div>
+              <div className="mt-2 text-sm"><AiDraft /><p className="mt-1 whitespace-pre-wrap">{h.a.answer}</p><Citations items={h.a.citations} engagementId={e.id} />{h.a.model && <p className="mt-1 text-[11px] text-slate-500">{h.a.model} via {h.a.route}{h.a.removed_unsupported ? ` · ${h.a.removed_unsupported} unsupported statements removed` : ""}</p>}</div>
             )}
           </li>
         ))}
@@ -66,10 +67,9 @@ function Suggestions() {
       {q.loading ? <Loading /> : q.error ? <ErrorBox error={q.error} /> : (q.data ?? []).length === 0 ? <p className="text-sm text-slate-600">No open evidence gaps.</p> : (
         <ul className="space-y-2 text-sm">
           <li><AiDraft /></li>
-          {q.data!.map((s, i) => {
-            const gap = typeof s.gap === "string" ? s.gap : s.gap?.label ?? s.gap?.type ?? "gap";
-            const href = typeof s.gap === "object" && s.gap?.type === "exception" ? `${base}/exceptions?focus=${s.gap.ref_id}` : typeof s.gap === "object" && s.gap?.type === "checklist" ? `${base}/checklist` : `${base}/exceptions`;
-            return <li key={s.id ?? i} className="rounded border border-slate-200 p-2"><p>{s.suggestion}</p><p className="mt-1 text-xs text-slate-600">For gap: <Link className="underline" href={href}>{gap}</Link></p></li>;
+          {q.data!.map((s) => {
+            const href = s.gap.type === "exception" ? `${base}/exceptions?focus=${s.gap.id}` : `${base}/checklist`;
+            return <li key={`${s.gap.type}-${s.gap.id}`} className="rounded border border-slate-200 p-2"><p>{s.suggestion}</p>{s.document_types.length > 0 && <p className="text-xs text-slate-600">Look for: {s.document_types.join(", ")}</p>}<p className="mt-1 text-xs text-slate-600">For {s.gap.type}: <Link className="underline" href={href}>{s.gap.label}</Link></p></li>;
           })}
         </ul>
       )}
@@ -80,32 +80,39 @@ function Suggestions() {
 function Memo() {
   const { engagement: e } = useEngagement();
   const { open } = useEvidence();
+  const past = useQuery<ReviewMemo[]>(() => api.ai.reviewMemos(e.id), [e.id]);
   const [memo, setMemo] = useState<ReviewMemo | null>(null);
-  const gen = useAction(async () => setMemo(await api.ai.reviewMemo(e.id)));
+  const gen = useAction(async () => { setMemo(await api.ai.reviewMemo(e.id)); await past.reload(); });
+  const shown = memo ?? past.data?.[0] ?? null;
+  const base = `/app/engagements/${e.id}`;
+  const asText = (m: ReviewMemo) => [m.title, ...m.sections.flatMap((s) => [`\n${s.heading}`, ...s.statements.map((st) => `- ${st.text}`)])].join("\n");
+  const source = (src: MemoSource) => {
+    if (src.type === "field" || src.type === "transaction") return <button className="underline" onClick={() => open({ refType: src.type as "field" | "transaction", refId: src.id, label: src.label, engagementId: e.id })}>{src.label}</button>;
+    const href = src.type === "exception" ? `${base}/exceptions?status=&focus=${src.id}` : src.type === "workpaper" ? `${base}/workpapers` : null;
+    return href ? <Link className="underline" href={href}>{src.label}</Link> : <span>{src.label}</span>;
+  };
   return (
-    <Card title="Review memo draft (F-034)" actions={<Button size="sm" variant="secondary" onClick={() => gen.run()} busy={gen.busy}>{memo ? "Regenerate" : "Draft memo"}</Button>}>
-      <ErrorBox error={gen.error} />
-      {memo ? (
+    <Card title="Review memo draft (F-034)" actions={<Button size="sm" variant="secondary" onClick={() => gen.run()} busy={gen.busy}>{shown ? "Draft a new memo" : "Draft memo"}</Button>}>
+      <ErrorBox error={gen.error ?? past.error} />
+      {shown ? (
         <div className="space-y-2 text-sm">
-          <ApprovalBanner status="draft" detail="AI draft — unapproved. Edit and approve it in your own review process." />
+          <ApprovalBanner status={shown.approved ? "approved" : "draft"} detail={shown.label} />
           <AiDraft />
-          <div className="whitespace-pre-wrap rounded border border-slate-200 bg-white p-3 font-serif leading-relaxed">{memo.text}</div>
-          {!!memo.links?.length && (
-            <div><p className="text-xs font-semibold uppercase text-slate-600">Evidence links</p>
-              <ul className="mt-1 space-y-1">{memo.links.map((l, i) => (
-                <li key={i} className="flex items-center gap-2">
-                  {l.valid === false ? <Badge tone="red">invalid link removed</Badge> : <Badge tone="green">validated</Badge>}
-                  {l.valid !== false && (l.ref_type === "field" || l.ref_type === "transaction") && l.ref_id
-                    ? <button className="underline" onClick={() => open({ refType: l.ref_type as "field" | "transaction", refId: l.ref_id!, label: l.label, engagementId: e.id })}>{l.label ?? "Open source"}</button>
-                    : l.valid !== false && l.document_id ? <button className="underline" onClick={() => open({ documentId: l.document_id!, pageNo: l.page_no ?? 1, label: l.label, engagementId: e.id })}>{l.label ?? "Open source"}</button>
-                    : <span>{l.label}</span>}
-                </li>
-              ))}</ul>
-            </div>
-          )}
-          <Button size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(memo.text)}>Copy text</Button>
+          <div className="rounded border border-slate-200 bg-white p-3 leading-relaxed">
+            <h3 className="font-semibold">{shown.title}</h3>
+            {shown.sections.map((sec, i) => (
+              <section key={i} className="mt-2">
+                <h4 className="text-xs font-semibold uppercase text-slate-600">{sec.heading}</h4>
+                <ul className="mt-1 list-disc space-y-1 pl-5">
+                  {sec.statements.map((st, j) => <li key={j}>{st.text} {st.sources.length > 0 && <span className="text-xs text-slate-600">[{st.sources.map((src, k) => <span key={k}>{k > 0 && ", "}{source(src)}</span>)}]</span>}</li>)}
+                </ul>
+              </section>
+            ))}
+          </div>
+          <p className="text-xs text-slate-600">Every statement links to validated evidence{shown.removed_statements ? `; ${shown.removed_statements} statements without supporting evidence were removed` : ""}. Inputs: {Object.entries(shown.inputs).map(([k, v]) => `${v} ${k.replace(/_/g, " ")}`).join(", ")} · {shown.model} via {shown.route}</p>
+          <Button size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(asText(shown))}>Copy text</Button>
         </div>
-      ) : <p className="text-sm text-slate-600">Drafts a workpaper review memo from resolved and open exceptions, with links back to the evidence.</p>}
+      ) : <p className="text-sm text-slate-600">Drafts a workpaper review memo from resolved exceptions, verified fields and approved workpapers, with links back to the evidence.</p>}
     </Card>
   );
 }

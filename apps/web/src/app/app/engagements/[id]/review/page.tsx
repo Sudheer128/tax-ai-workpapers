@@ -36,7 +36,7 @@ export default function ReviewQueue() {
                       <span className="flex-1 font-medium">{humanize(f.field_key)}</span>
                       <Confidence value={f.confidence} />
                     </span>
-                    <span className="mt-0.5 block text-xs text-slate-600">{display(f)} · {f.document.original_filename} p.{f.page_no ?? "—"}</span>
+                    <span className="mt-0.5 block text-xs text-slate-600">{display(f)} · {f.document.generated_name ?? f.document.original_filename} {f.page_no ? `p.${f.page_no}` : ""}</span>
                   </button>
                 </li>
               ))}
@@ -77,7 +77,7 @@ function ReviewPanel({ f, canAct, engagementId, onDone }: { f: ReviewQueueItem; 
         else body.value_text = value;
       }
       await api.review.updateField(f.id, body);
-      track("review_action", { action });
+      track("field_reviewed", { result: action });
       onDone();
     } catch (e) { setErr(e); } finally { setBusy(false); }
   }
@@ -93,7 +93,8 @@ function ReviewPanel({ f, canAct, engagementId, onDone }: { f: ReviewQueueItem; 
           <div>
             <p className="text-xs uppercase tracking-wide text-slate-600">Extracted value</p>
             <p className="text-lg">{f.data_type === "money" ? <Amount paise={f.value_paise} ev={{ refType: "field", refId: f.id, label: f.field_key, engagementId }} /> : display(f)}</p>
-            <p className="text-slate-700">Confidence <Confidence value={f.confidence} /> · {f.document.original_filename}, page {f.page_no ?? "—"}</p>
+            <p className="text-slate-700">Confidence <Confidence value={f.confidence} /> · {f.document.generated_name ?? f.document.original_filename}{f.page_no ? `, page ${f.page_no}` : ""}</p>
+            {f.review_reason && <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-950">Why it is here: {f.review_reason}</p>}
             {f.snippet && <blockquote className="mt-1 rounded border-l-4 border-amber-400 bg-amber-50 px-2 py-1 font-mono text-xs">{f.snippet}</blockquote>}
           </div>
           {canAct ? (

@@ -12,7 +12,7 @@ import { Badge, ErrorBox, Loading, StatusChip, cx, humanize } from "@/components
 const TABS: [string, string][] = [
   ["", "Overview"], ["documents", "Documents"], ["review", "Review queue"], ["transactions", "Transactions"],
   ["reconciliations", "Reconciliations"], ["exceptions", "Exceptions"], ["workpapers", "Workpapers"], ["checklist", "Checklist & requests"],
-  ["tasks", "Tasks"], ["copilot", "Copilot"], ["coding", "Coding"], ["schedules", "GST / TDS"], ["scenarios", "Scenarios"],
+  ["tasks", "Tasks"], ["copilot", "Copilot"], ["coding", "Coding"], ["schedules", "Schedules"], ["scenarios", "Scenarios"],
   ["consolidation", "Consolidation"], ["integrations", "Import / export"],
 ];
 

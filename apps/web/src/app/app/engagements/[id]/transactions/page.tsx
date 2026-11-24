@@ -13,7 +13,7 @@ export default function Transactions() {
   const { can } = useSession();
   const [kind, setKind] = useState<SourceKind | "">("");
   const [search, setSearch] = useState("");
-  const q = useQuery<Transaction[]>(() => api.recon.transactions(e.id, kind || undefined), [e.id, kind]);
+  const q = useQuery<Transaction[]>(() => api.recon.transactions(e.id, { source_kind: kind || undefined }), [e.id, kind]);
   const exp = useAction(async (fmt: "csv" | "xlsx") => saveDownload(await api.integ.exportTransactions(e.id, fmt), `transactions.${fmt}`));
   const rows = (q.data ?? []).filter((t) => !search || `${t.description} ${t.counterparty ?? ""} ${t.reference ?? ""}`.toLowerCase().includes(search.toLowerCase()));
   const cr = sumPaise(rows.filter((t) => t.direction === "cr").map((t) => t.amount_paise));
@@ -30,7 +30,7 @@ export default function Transactions() {
       {q.loading && !q.data ? <Loading /> : q.error ? <ErrorBox error={q.error} /> : rows.length === 0 ? <Empty title="No transactions">Transactions appear once statements, ledgers or tax statements are processed.</Empty> : (
         <>
           <p className="mb-2 text-sm text-slate-700">Shown: credits <span className="num font-medium">{formatINR(cr)}</span> · debits <span className="num font-medium">{formatINR(dr)}</span> <span className="text-xs text-slate-500">(sum of the rows below; click any row amount for its source)</span></p>
-          <Table head={["Date", "Source", "Description", "Counterparty", "Ref / section", "Debit", "Credit", "Balance", "Tax", "Account", "Parser"]} caption="Transactions">
+          <Table head={["Date", "Source", "Description", "Counterparty", "Ref / section", "Debit", "Credit", "Balance", "Tax", "Account", "Evidence"]} caption="Transactions">
             {rows.map((t) => {
               const ev = { refType: "transaction" as const, refId: t.id, label: t.description || "Transaction", engagementId: e.id };
               return (
@@ -45,7 +45,7 @@ export default function Transactions() {
                   <td className={`${td} text-right`}>{t.balance_paise !== null ? <Amount paise={t.balance_paise} ev={ev} /> : "—"}</td>
                   <td className={`${td} text-right`}>{t.tax_paise !== null ? <Amount paise={t.tax_paise} ev={ev} /> : "—"}</td>
                   <td className={td}><AccountCell t={t} canEdit={can("write")} onSaved={(n) => q.setData((p) => (p ?? []).map((x) => (x.id === n.id ? { ...x, ...n } : x)))} /></td>
-                  <td className={`${td} text-xs text-slate-600`}>{t.parser_version}{t.page_no ? ` · p.${t.page_no}` : ""}</td>
+                  <td className={`${td} text-xs text-slate-600`}><span className="block max-w-48 truncate" title={t.document_name ?? ""}>{t.document_name ?? "—"}</span>{t.page_no ? `p.${t.page_no}` : `row ${t.row_index + 1}`} · {t.parser_version}</td>
                 </tr>
               );
             })}

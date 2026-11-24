@@ -6,7 +6,6 @@ import { PublicShell } from "@/components/public-shell";
 import { DemoTrial } from "@/components/demo-trial";
 import { Loading } from "@/components/ui";
 import { api } from "@/lib/api";
-import { track } from "@/lib/analytics";
 import { useQuery } from "@/lib/hooks";
 
 const REFERRAL_KEY = "taxai_referral_code";
@@ -17,7 +16,7 @@ export default function ReferralPage({ params }: { params: Promise<{ code: strin
   const q = useQuery<ReferralLanding>(() => api.platform.referral(code), [code]);
   useEffect(() => {
     try { localStorage.setItem(REFERRAL_KEY, code); } catch { /* ignore */ }
-    track("referral_view", { code });
+    // The click is counted server-side by GET /referrals/{code}.
   }, [code]);
   const valid = q.data?.valid !== false && !q.error;
   return (
@@ -27,8 +26,8 @@ export default function ReferralPage({ params }: { params: Promise<{ code: strin
           {q.loading ? <Loading /> : valid ? (
             <>
               <p className="text-sm font-semibold uppercase tracking-wide text-brand">Invitation</p>
-              <h1 className="mt-1 text-3xl font-bold text-slate-900">{q.data?.partner_name || q.data?.firm_name ? `${q.data?.partner_name ?? q.data?.firm_name} invited you to try Evidenced` : "You’ve been invited to try Evidenced"}</h1>
-              {q.data?.offer && <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-emerald-900">{q.data.offer}</p>}
+              <h1 className="mt-1 text-3xl font-bold text-slate-900">{q.data?.referred_by ? `${q.data.referred_by} invited you to try Evidenced` : "You’ve been invited to try Evidenced"}</h1>
+              {q.data?.cta?.text && <p className="mt-3 rounded-md bg-emerald-50 px-3 py-2 text-emerald-900">{q.data.cta.text}</p>}
             </>
           ) : (
             <>

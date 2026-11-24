@@ -241,29 +241,6 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   );
 }
 
-/** Renders an object whose exact keys the contract does not fix. Money keys (`*_paise`) are formatted. */
-export function KeyValues({ data, format }: { data: Record<string, unknown> | null | undefined; format?: (k: string, v: unknown) => ReactNode }) {
-  if (!data || typeof data !== "object") return <p className="text-sm text-slate-600">No data.</p>;
-  const entries = Object.entries(data);
-  if (!entries.length) return <p className="text-sm text-slate-600">No data.</p>;
-  return (
-    <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
-      {entries.map(([k, v]) => (
-        <div key={k} className="flex justify-between gap-3 border-b border-slate-100 py-1">
-          <dt className="text-slate-600">{k.replace(/_paise$/, "").replace(/_/g, " ")}</dt>
-          <dd className="num text-right font-medium text-slate-900">{format ? format(k, v) : renderValue(v)}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
-export function renderValue(v: unknown): ReactNode {
-  if (v === null || v === undefined) return "—";
-  if (typeof v === "boolean") return v ? "Yes" : "No";
-  if (typeof v === "object") return <code className="text-xs">{JSON.stringify(v)}</code>;
-  return String(v);
-}
-
 export function fmtDate(d: string | null | undefined): string {
   if (!d) return "—";
   const dt = new Date(d.length === 10 ? d + "T00:00:00" : d);

@@ -19,7 +19,8 @@ export default function Marketplace() {
           {q.data!.map((t) => (
             <li key={t.id} className="rounded-lg border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2"><p className="font-semibold">{t.name}</p><StatusChip status={t.status} /></div>
-              <p className="text-xs text-slate-600"><span className="font-mono">{t.code}</span> · v{t.version}{t.author && ` · by ${t.author}`}</p>
+              <p className="text-xs text-slate-600"><span className="font-mono">{t.code}</span> · v{t.version} · {t.visibility}{t.validation && (t.validation.ok ? " · validation passed" : " · validation failed")}</p>
+              {t.review_notes && <p className="mt-1 text-xs text-slate-700">Review notes: {t.review_notes}</p>}
               {t.description && <p className="mt-1 text-sm">{t.description}</p>}
               {can("admin") && t.status === "submitted" && (
                 <div className="mt-2 flex gap-2"><Button size="sm" variant="success" onClick={() => review.run(t.id, "approve")} busy={review.busy}>Approve & publish</Button><Button size="sm" variant="danger" onClick={() => review.run(t.id, "reject")} busy={review.busy}>Reject</Button></div>
