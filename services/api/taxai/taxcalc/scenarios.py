@@ -8,6 +8,7 @@ rule-based explanation is used.
 import json
 
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from taxai.ai import gateway, grounding
 from taxai.ai.gateway import AIResult, AIUnavailable
@@ -18,6 +19,10 @@ from taxai.taxcalc.engine import INCOME_KEYS, compute
 DISCLAIMER = "What-if scenario for planning discussion only. Not filing advice. Rates are a draft pending SME approval."
 
 # Verified field keys (set by the parsers module) that map onto calculator inputs.
+# Verified extracted-field key -> calculator head. Keys follow the canonical parser keys (DOCAI-A,
+# docs/open-items/parsers.md): Form 16 `gross_salary` is the salary head (the calculator applies the
+# standard deduction itself, so `income_chargeable_salaries` is deliberately not mapped: it would
+# deduct twice). The other keys are accepted aliases for values a reviewer enters or a future parser emits.
 FIELD_MAP = {
     "gross_salary": ("income", "salary"), "salary_gross": ("income", "salary"), "total_salary": ("income", "salary"),
     "income_from_salary": ("income", "salary"),
@@ -36,10 +41,16 @@ SYSTEM = (
 SCHEMA = {"type": "object", "properties": {"explanation": {"type": "string"}}, "required": ["explanation"]}
 
 
+_Newer = aliased(Document)
+
+
 def verified_figures(db, engagement_id) -> dict[str, dict]:
     out: dict[str, dict] = {}
     rows = db.execute(select(ExtractedField, Document).join(Document, Document.id == ExtractedField.document_id)
-                      .where(Document.engagement_id == engagement_id, Document.status != "rejected",
+                      .where(Document.engagement_id == engagement_id,
+                             Document.status.notin_(("rejected", "duplicate", "failed")),
+                             # a document replaced by a newer version (F-013) must not add its figures again
+                             ~select(_Newer.id).where(_Newer.version_of == Document.id).exists(),
                              ExtractedField.status.in_(("confirmed", "corrected")),
                              ExtractedField.data_type == "money", ExtractedField.value_paise.is_not(None))
                       .order_by(Document.created_at)).all()

@@ -140,7 +140,7 @@ def _composed(code="rent_schedule"):
             "description": "Rent receipts and TDS on rent",
             "sheets": [{"name": "Rent", "blocks": [
                 {"type": "schedule", "id": "rent_rows", "title": "Rent receipts", "source": "fields",
-                 "filter": {"field_key": ["rent_paid"]},
+                 "filter": {"field_key": ["rent_amount"]},
                  "columns": [{"key": "doc", "header": "Receipt", "field": "document"},
                              {"key": "amount", "header": "Rent (₹)", "field": "value_paise", "money": True, "total": True},
                              {"key": "page", "header": "Page", "field": "page_no"}]},
@@ -163,8 +163,8 @@ def test_F038_nl_builder_draft_validated_before_save_or_export(app):
     with seeded(admin.firm_id, eid) as db:
         s = Seed(db, admin.firm_id, eid)
         d = s.doc("Rent_receipts.pdf", "rent_receipt", [["Rent receipt April"], ["Rent receipt May"]])
-        s.field(d, "rent_paid", 2500000, page=1, snippet="Rent receipt April")
-        s.field(d, "rent_paid", 2500000, page=2, snippet="Rent receipt May")
+        s.field(d, "rent_amount", 2500000, page=1, snippet="Rent receipt April")
+        s.field(d, "rent_amount", 2500000, page=2, snippet="Rent receipt May")
     r = admin.post("/v1/templates/compose", json={"description": "Schedule of rent paid to landlord ABCDE1234F",
                                                   "engagement_id": eid})
     assert r.status_code == 200, r.text
@@ -266,7 +266,7 @@ def test_F063_marketplace_submit_review_publish_versioned(app, monkeypatch):
     with seeded(consumer.firm_id, eid) as db:
         s = Seed(db, consumer.firm_id, eid)
         d = s.doc("Rent.pdf", "rent_receipt", [["Rent receipt"]])
-        s.field(d, "rent_paid", 1800000)
+        s.field(d, "rent_amount", 1800000)
     wp = generate(consumer, eid, "rent_marketplace").json()
     assert wp["manifest"]["template"] == {"code": "rent_marketplace", "version": "1.0.0",
                                           "dsl_hash": sub["dsl_hash"], "source": "marketplace"}

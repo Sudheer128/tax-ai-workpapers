@@ -1,6 +1,6 @@
 {
  "code": "income_tax_summary",
- "version": "1.0.0",
+ "version": "1.1.0",
  "name": "Income-tax summary: salary, TDS and AIS reconciliation",
  "description": "Form 16 salary and TDS vs Form 26AS TDS credit, and AIS reported income vs 26AS.",
  "engagement_types": [
@@ -171,7 +171,7 @@
      "source": "fields",
      "filter": {
       "field_key": [
-       "tds_on_salary"
+       "tds_total"
       ],
       "doc_type": [
        "form16"

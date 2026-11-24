@@ -123,7 +123,7 @@ def seed_income_tax(firm_id, engagement_id, *, critical_status="confirmed", high
         f16 = s.doc("Form16_FY2025-26.pdf", "form16", [["FORM 16 PART B", "Gross salary 12,00,000.00"],
                                                          ["Tax deducted at source on salary 1,25,000.50"]])
         gross = s.field(f16, "gross_salary", 120000000, page=1, snippet="Gross salary 12,00,000.00")
-        tds = s.field(f16, "tds_on_salary", 12500050, page=2, critical=True, status=critical_status,
+        tds = s.field(f16, "tds_total", 12500050, page=2, critical=True, status=critical_status,
                       snippet="Tax deducted at source on salary 1,25,000.50")
         as26 = s.doc("Form26AS.pdf", "form26as", [["FORM 26AS", "192 ACME PVT LTD 1,25,000.50"],
                                                     ["194A STATE BANK 4,523.00"]])
@@ -173,8 +173,10 @@ def test_builtin_templates_versioned_and_listed(app):
     r = a.get("/v1/templates")
     assert r.status_code == 200
     got = {t["code"]: t for t in r.json()}
-    for code in ("income_tax_summary", "bank_tieout", "tds_schedule", "gst_2b_schedule"):
-        assert got[code]["version"] == "1.0.0" and got[code]["source"] == "builtin" and got[code]["reviewed"]
+    # income_tax_summary 1.1.0: Form 16 TDS read from the canonical parser key `tds_total` (was tds_on_salary)
+    versions = {"income_tax_summary": "1.1.0", "bank_tieout": "1.0.0", "tds_schedule": "1.0.0", "gst_2b_schedule": "1.0.0"}
+    for code, version in versions.items():
+        assert got[code]["version"] == version and got[code]["source"] == "builtin" and got[code]["reviewed"]
         assert dsl.validate(templates.builtins()[code])["ok"]
     d = a.get("/v1/templates/bank_tieout").json()
     assert d["dsl"]["sheets"][0]["blocks"][0]["type"] == "tieout"
@@ -425,7 +427,7 @@ def test_R03_export_blocked_until_critical_items_resolved(app):
     r = generate(admin, eid)
     assert r.status_code == 409
     reasons = r.json()["reasons"]
-    assert any(ids["tds"] in x and "tds_on_salary" in x for x in reasons)
+    assert any(ids["tds"] in x and "tds_total" in x for x in reasons)
     assert any(ids["high"] in x and "high" in x for x in reasons)
     assert not any(ids["low"] in x for x in reasons)  # low severity does not block
     with tenant_session(uuid.UUID(admin.firm_id)) as db:
@@ -447,7 +449,7 @@ def test_F058_reproduce_with_frozen_versions(it_case):
     admin, eid, ids, _ = it_case
     wp = generate(admin, eid).json()
     m = wp["manifest"]
-    assert m["template"]["code"] == "income_tax_summary" and m["template"]["version"] == "1.0.0"
+    assert m["template"]["code"] == "income_tax_summary" and m["template"]["version"] == "1.1.0"
     assert m["frozen"]["rule_packs"] == ["IN-ITA1961-FY2025-26@1.0.0"]
     assert set(m["frozen"]["parser_versions"]) == {"form16-1.2", "26as-1.0", "ais-1.0"}
     assert m["engine_version"] and len(m["input_hash"]) == 64 and m["tax_law"] == "ITA1961"
@@ -497,7 +499,7 @@ def test_F027_binder_bookmarked_indexed_matches_engagement(it_case):
                 assert first_line in pdf.pages[d["start_page"] - 1 + i].extract_text()
     # Sources index points each linked figure at the binder page of its evidence.
     form16 = next(d for d in index["documents"] if d["name"] == "Form16_FY2025-26.pdf")
-    tds_page = form16["start_page"] + 1  # tds_on_salary is on page 2
+    tds_page = form16["start_page"] + 1  # tds_total is on page 2
     src_text = "".join(pdf.pages[i].extract_text() for i in range(index["pages"]) if "Sources index" in
                        pdf.pages[i].extract_text()[:200])
     assert re.search(rf"Form16_FY2025-26\.pdf\s*2\s*{tds_page}\b", src_text), src_text[:2000]
@@ -535,7 +537,7 @@ def test_F025_completeness_components_and_critical_gaps_cap_score(app):
     with seeded(admin.firm_id, eid) as db:
         s = Seed(db, admin.firm_id, eid)
         d = s.doc("Rent_receipts.pdf", "rent_receipt", [["rent"]])
-        f = s.field(d, "rent_paid", 24000000, critical=True, status="needs_review")
+        f = s.field(d, "rent_amount", 24000000, critical=True, status="needs_review")
         miss = s.checklist("bank_statement", "Bank statements for the year", status="missing")
     bad = admin.get(f"/v1/engagements/{eid}/completeness").json()
     gaps = bad["components"]["critical_gaps"]

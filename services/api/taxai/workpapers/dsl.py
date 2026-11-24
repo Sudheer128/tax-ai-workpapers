@@ -44,7 +44,7 @@ DOC_TYPES = {"bank_statement", "ledger", "form16", "ais", "tis", "form26as", "gs
              "sales_register", "invoice", "salary_slip", "capital_gains", "rent_receipt", "investment_proof", "other"}
 RECON_KINDS = {"bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books"}
 FIELD_STATUSES = {"auto", "needs_review", "confirmed", "corrected"}
-EXC_STATUSES = {"open", "resolved", "waived"}
+EXC_STATUSES = {"open", "resolved", "waived", "obsolete"}  # obsolete: no longer occurs on rerun (RECON)
 SEVERITIES = {"low", "medium", "high", "critical"}
 
 # Columns a schedule may show. value: (kind) where kind is money | text | date | int
@@ -65,21 +65,31 @@ TXN_FILTERS = {"source_kind": SOURCE_KINDS, "doc_type": DOC_TYPES, "section": No
 FIELD_FILTERS = {"field_key": None, "doc_type": DOC_TYPES, "status": FIELD_STATUSES}
 EXC_FILTERS = {"recon_kind": RECON_KINDS, "status": EXC_STATUSES, "severity": SEVERITIES}
 
-# Canonical extracted-field keys the parsers produce (DOCAI-A). Unknown keys fail "fields exist".
+# Canonical extracted-field keys the parsers produce (DOCAI-A, docs/open-items/parsers.md). Unknown keys fail
+# "fields exist". Keys already present in the firm's data (e.g. AIS `summary.<code>`) are accepted as well.
 FIELD_KEYS = {
-    # Form 16 / salary
-    "employer_name", "employer_tan", "employee_pan", "gross_salary", "exempt_allowances", "standard_deduction",
-    "professional_tax", "taxable_salary", "tds_on_salary", "net_salary", "basic_salary", "hra",
-    # Form 26AS / AIS / TIS headline totals
-    "total_tds", "total_tcs", "total_amount_paid", "advance_tax", "self_assessment_tax",
+    # Form 16
+    "employer_name", "employer_tan", "employer_pan", "employee_name", "employee_pan", "assessment_year", "tax_year",
+    "period_from", "period_to", "gross_salary", "standard_deduction", "income_chargeable_salaries",
+    "total_taxable_income", "tax_payable", "tds_part_b", "tds_total",
+    # salary slip
+    "pay_period", "basic", "hra", "special_allowance", "gross_earnings", "provident_fund", "professional_tax", "tds",
+    "total_deductions", "net_pay",
+    # Form 26AS / 168, AIS, TIS
+    "pan", "assessee_name", "financial_year", "form_variant", "total_tds", "total_amount_paid",
     # bank / ledger
-    "account_number", "opening_balance", "closing_balance", "statement_from", "statement_to",
-    "total_credits", "total_debits",
-    # GST
-    "gstin", "return_period", "total_itc", "total_igst", "total_cgst", "total_sgst", "total_cess",
-    "taxable_value", "invoice_number", "invoice_date", "invoice_total",
-    # deductions / other
-    "deduction_80c", "deduction_80d", "rent_paid", "capital_gains_short", "capital_gains_long", "interest_income",
+    "bank_name", "account_masked", "ifsc", "account_holder", "opening_balance", "closing_balance", "total_debits",
+    "total_credits", "entity_name", "ledger_name", "total_debit", "total_credit",
+    # GST: GSTR-2B, registers, invoices
+    "gstin", "return_period", "total_taxable_value", "total_igst", "total_cgst", "total_sgst", "total_invoice_value",
+    "supplier_name", "supplier_gstin", "buyer_name", "buyer_gstin", "invoice_number", "invoice_date",
+    "place_of_supply", "taxable_value", "igst", "cgst", "sgst", "total_amount", "itc_available",
+    # rent receipt, capital gains
+    "receipt_no", "receipt_date", "tenant_name", "landlord_name", "landlord_pan", "rent_amount", "property_address",
+    "broker_name", "client_pan", "total_sale_value", "total_cost", "stcg_total", "ltcg_total",
+    # reviewer-entered heads used by the ITR export (INTEG) and the tax calculator (AI)
+    "deduction_80c", "deduction_80ccd1b", "deduction_80d", "deduction_80g", "deduction_80tta", "deduction_80ttb",
+    "advance_tax", "self_assessment_tax", "interest_income", "house_property_income", "income_other_sources",
 }
 
 TOP_KEYS = {"code", "version", "name", "description", "engagement_types", "lookups", "sheets"}

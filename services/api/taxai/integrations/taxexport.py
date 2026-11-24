@@ -59,6 +59,8 @@ FIELD_MAP: dict[str, FieldMap] = {
     "standard_deduction": FieldMap("SAL.STD_DED", "Standard deduction u/s 16(ia)", "ITR1_IncomeDeductions.DeductionUs16ia", "money"),
     "entertainment_allowance": FieldMap("SAL.ENT_ALW", "Entertainment allowance u/s 16(ii)", "ITR1_IncomeDeductions.EntertainmentAlw16ii", "money"),
     "professional_tax": FieldMap("SAL.PROF_TAX", "Professional tax u/s 16(iii)", "ITR1_IncomeDeductions.ProfessionalTaxUs16iii", "money"),
+    # canonical Form 16 key is `income_chargeable_salaries` (DOCAI-A); the singular is kept as an alias
+    "income_chargeable_salaries": FieldMap("SAL.CHARGEABLE", "Income chargeable under Salaries", "ITR1_IncomeDeductions.IncomeFromSal", "money"),
     "income_chargeable_salary": FieldMap("SAL.CHARGEABLE", "Income chargeable under Salaries", "ITR1_IncomeDeductions.IncomeFromSal", "money"),
     "house_property_income": FieldMap("HP.TOTAL", "Income from house property", "ITR1_IncomeDeductions.TotalIncomeOfHP", "money"),
     "income_other_sources": FieldMap("OS.TOTAL", "Income from other sources", "ITR1_IncomeDeductions.IncomeOthSrc", "money"),
@@ -73,8 +75,10 @@ FIELD_MAP: dict[str, FieldMap] = {
     # Per-employer schedule (one entry per Form 16)
     "employer_tan": FieldMap("TDS192.TAN", "Employer TAN", "TDSonSalaries.TDSonSalary[].EmployerOrDeductorOrCollectDetl.TAN", "tan", "single", True),
     "employer_name": FieldMap("TDS192.NAME", "Employer name", "TDSonSalaries.TDSonSalary[].EmployerOrDeductorOrCollectDetl.EmployerOrDeductorOrCollecterName", "text", "single", True),
+    # canonical Form 16 key is `tds_total` (DOCAI-A); `tds_salary` kept as an alias. `total_tds` is NOT mapped:
+    # it is the Form 26AS / AIS all-sections total; 26AS/AIS TDS is exported from transactions (below).
+    "tds_total": FieldMap("TDS192.TDS", "Tax deducted on salary", "TDSonSalaries.TDSonSalary[].TotalTDSSal", "money", "sum", True),
     "tds_salary": FieldMap("TDS192.TDS", "Tax deducted on salary", "TDSonSalaries.TDSonSalary[].TotalTDSSal", "money", "sum", True),
-    "total_tds": FieldMap("TDS192.TDS", "Tax deducted on salary", "TDSonSalaries.TDSonSalary[].TotalTDSSal", "money", "sum", True),
 }
 VIA_KEYS = ["Section80C", "Section80CCD1B", "Section80D", "Section80G", "Section80TTA", "Section80TTB"]
 

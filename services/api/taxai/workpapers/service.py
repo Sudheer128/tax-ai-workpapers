@@ -19,13 +19,15 @@ from sqlalchemy.orm import Session
 from taxai import audit
 from taxai.config import get_settings
 from taxai.hooks import fire
-from taxai.models import Engagement, Firm, UsageEvent, User, Workpaper
+from taxai.models import Engagement, Firm, User, Workpaper
 from taxai.storage import object_key, store
 from taxai.workpapers import ENGINE_VERSION, binder, dsl, engine, inputs, templates, verify, xlsx
 from taxai.workpapers.engine import rupees
 from taxai.workpapers.models import WorkpaperReview
 
 BLOCKING_SEVERITIES = ("critical", "high")
+# Template the anonymous demo (PLATFORM, taxai.demo.service) generates for its salaried-individual sample pack.
+DEMO_TEMPLATE_CODE = "income_tax_summary"
 
 
 class ExportBlocked(Exception):
@@ -149,15 +151,22 @@ def create_workpaper(db: Session, firm_id: uuid.UUID, eng: Engagement, spec: dic
     out = render_outputs(model, snap, label_for(db, wp, "draft"), manifest)
     stored = _store_outputs(firm_id, wp, "draft", out)
     wp.manifest = {**manifest, "outputs": {"draft": stored}, "verification": out["verification"],
-                   "summary": model.meta.get("summary")}
-    db.add(UsageEvent(firm_id=firm_id, kind="workpaper_export", quantity=1, credits=0,
-                      ref={"workpaper_id": str(wp.id), "template_code": code}))
+                   "summary": model.meta.get("summary"), "totals_check": totals_check(out["verification"])}
+    # Metering: PLATFORM (billing) meters workpaper_export once per version on the workpaper_status_changed
+    # hook fired below; a second event here would double the usage count.
     audit.record(db, firm_id, actor_id, "workpaper.generated", "workpaper", wp.id,
                  after={"template_code": code, "template_version": version, "version": n,
                         "input_hash": manifest["input_hash"], "status": wp.status,
                         "verification_ok": out["verification"]["ok"]})
     fire("workpaper_status_changed", db, wp)
     return wp
+
+
+def totals_check(verification: dict) -> dict:
+    """Manifest field read by the mismatched-total KPI (PLATFORM analytics): did every exported formula total
+    equal the engine's paise total? Outputs are only stored when it did, so a stored workpaper says ok."""
+    return {"ok": bool(verification.get("ok")), "checker": verification.get("checker"),
+            "assertions_checked": verification.get("assertions_checked")}
 
 
 def generate(db: Session, firm_id: uuid.UUID, engagement_id: uuid.UUID, template_code: str,
@@ -231,7 +240,8 @@ def approve(db: Session, wp: Workpaper, actor_id) -> Workpaper:
     wp.manifest = manifest
     out = render_outputs(model, snap, label_for(db, wp, "approved"), manifest)
     stored = _store_outputs(wp.firm_id, wp, "approved", out)
-    wp.manifest = {**manifest, "outputs": {**manifest["outputs"], "approved": stored}, "verification": out["verification"]}
+    wp.manifest = {**manifest, "outputs": {**manifest["outputs"], "approved": stored}, "verification": out["verification"],
+                   "totals_check": totals_check(out["verification"])}
     _transition(db, wp, "approved", actor_id, "approved")
     return wp
 
