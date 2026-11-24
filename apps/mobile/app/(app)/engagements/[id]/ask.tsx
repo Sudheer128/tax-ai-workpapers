@@ -9,11 +9,11 @@ import { useAuth } from "../../../../src/auth/AuthContext";
 import { AIDraftLabel, Button, Card, ErrorBox, Input, P, Screen } from "../../../../src/components/ui";
 import { errorMessage, useSensitiveScreen } from "../../../../src/lib/hooks";
 import { useTheme } from "../../../../src/theme/ThemeContext";
-import type { AskResponse, Citation } from "../../../../src/api/types";
+import type { AskOut, Citation } from "../../../../src/api/types";
 
 interface Turn {
   q: string;
-  a?: AskResponse;
+  a?: AskOut;
   error?: string;
 }
 
@@ -45,7 +45,7 @@ export default function Ask() {
 
   function openCitation(c: Citation) {
     if (c.field_id) router.push({ pathname: "/evidence", params: { refType: "field", refId: c.field_id } });
-    else router.push({ pathname: "/evidence", params: { documentId: c.document_id, pageNo: String(c.page_no), snippet: c.snippet } });
+    else router.push({ pathname: "/evidence", params: { documentId: c.document_id, pageNo: String(c.page_no ?? 1), snippet: c.snippet } });
   }
 
   return (
@@ -63,15 +63,18 @@ export default function Ask() {
             {turn.a ? (
               <Card>
                 <AIDraftLabel />
+                {turn.a.answer ? <P style={turn.a.abstained ? { color: t.warning } : undefined}>{turn.a.answer}</P> : null}
                 {turn.a.abstained ? (
-                  <P style={{ color: t.warning }}>Not found in this engagement's documents. No answer is given without a source.</P>
+                  <P muted style={{ fontSize: 13 }}>
+                    No answer is given without a source{turn.a.reason ? ` (${turn.a.reason})` : ""}.
+                  </P>
                 ) : null}
-                {turn.a.answer ? <P>{turn.a.answer}</P> : null}
                 {turn.a.citations.length ? <P muted style={{ marginTop: 8 }}>Sources</P> : null}
                 {turn.a.citations.map((c, j) => (
                   <Pressable key={j} onPress={() => openCitation(c)} accessibilityRole="link" style={{ marginVertical: 4 }}>
                     <P style={{ color: t.accent }}>
-                      [{j + 1}] page {c.page_no}: “{c.snippet}”
+                      [{j + 1}] {c.document_name ? `${c.document_name}, ` : ""}
+                      {c.page_no ? `page ${c.page_no}` : "source row"}: “{c.snippet}”
                     </P>
                   </Pressable>
                 ))}

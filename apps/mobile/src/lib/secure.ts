@@ -11,7 +11,6 @@ const OPTS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.W
 export const KEYS = {
   token: "taxai.session_token",
   biometric: "taxai.biometric_enabled",
-  language: "taxai.capture_language",
 } as const;
 
 export async function getSecret(key: string): Promise<string | null> {
@@ -34,3 +33,27 @@ export async function deleteSecret(key: string): Promise<void> {
   }
   await SecureStore.deleteItemAsync(key, OPTS);
 }
+
+/**
+ * Session token backed by secure store, with an in-memory copy so every API call does not hit the
+ * keystore. `undefined` = not read yet.
+ */
+let cached: string | null | undefined;
+export const tokenStore = {
+  async get(): Promise<string | null> {
+    if (cached === undefined) cached = await getSecret(KEYS.token);
+    return cached;
+  },
+  async set(token: string): Promise<void> {
+    cached = token;
+    await setSecret(KEYS.token, token);
+  },
+  async clear(): Promise<void> {
+    cached = null;
+    await deleteSecret(KEYS.token);
+  },
+  /** Synchronous view of the cached token (null when signed out or not loaded). */
+  peek(): string | null {
+    return cached ?? null;
+  },
+};

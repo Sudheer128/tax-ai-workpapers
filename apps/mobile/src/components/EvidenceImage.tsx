@@ -18,8 +18,8 @@ export function EvidenceImage({
   bbox,
 }: {
   imageUrl: string;
-  pageWidth: number;
-  pageHeight: number;
+  pageWidth: number | null;
+  pageHeight: number | null;
   bbox: BBox | null;
 }) {
   const { api } = useAuth();
@@ -33,7 +33,7 @@ export function EvidenceImage({
     let live = true;
     setUri(null);
     setErr(null);
-    loadImageDataUri(api.http, imageUrl).then(
+    loadImageDataUri(api, imageUrl).then(
       (u) => live && setUri(u),
       (e) => live && setErr(e instanceof Error ? e.message : String(e)),
     );
@@ -44,8 +44,8 @@ export function EvidenceImage({
   }, [api, imageUrl]);
 
   const onLayout = (e: LayoutChangeEvent) => setBoxW(e.nativeEvent.layout.width);
-  const pw = pageWidth > 0 ? pageWidth : 595;
-  const ph = pageHeight > 0 ? pageHeight : 842;
+  const pw = pageWidth && pageWidth > 0 ? pageWidth : 595; // A4 in PDF points when unknown
+  const ph = pageHeight && pageHeight > 0 ? pageHeight : 842;
   const w = boxW * zoom;
   const scale = w / pw;
   const h = ph * scale;

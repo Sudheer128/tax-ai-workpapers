@@ -1,19 +1,20 @@
 /**
- * Workpaper review (F-039 maker-checker): submit, approve or reject with reason. Server-side
- * separation-of-duties errors (e.g. self-approval blocked under four-eyes) are shown verbatim.
- * Download / share the xlsx (F-023) and the PDF binder (F-027) via the OS share sheet.
+ * Workpaper review (F-039 maker-checker): prepared → in_review → approved | rejected (→ submit again).
+ * Submit (write), approve or reject with reason (approve permission). Server-side separation-of-duties
+ * errors (403 "four-eyes is enabled: the preparer cannot approve their own ...") and 409 blocking
+ * reasons (`ApiError.reasons`) are shown verbatim. Download / share the xlsx (F-023) and the PDF
+ * binder (F-027) via the OS share sheet. The DRAFT / APPROVED label comes from the server.
  */
 import React, { useState } from "react";
 import { View } from "react-native";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { canReview, canWrite, useAuth } from "../../../src/auth/AuthContext";
+import { canApprove, canWrite, useAuth } from "../../../src/auth/AuthContext";
 import { ApiError } from "../../../src/api/client";
 import { Badge, Button, Card, ErrorBox, H2, Loading, P, ReasonModal, Screen } from "../../../src/components/ui";
 import { errorMessage, useQuery, useSensitiveScreen } from "../../../src/lib/hooks";
-import { downloadAndShare } from "../../../src/lib/files";
+import { downloadAndShare, XLSX_MIME } from "../../../src/lib/files";
+import { formatDate } from "../../../src/lib/money";
 import { useTheme } from "../../../src/theme/ThemeContext";
-
-const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export default function WorkpaperDetail() {
   useSensitiveScreen("workpaper");
@@ -27,7 +28,9 @@ export default function WorkpaperDetail() {
   const [rejecting, setRejecting] = useState(false);
   const w = q.data;
   const fourEyes = me?.firm.settings.four_eyes !== false;
-  const isAuthor = !!w && !!me && (w.submitted_by === me.user.id || w.created_by === me.user.id);
+  const isAuthor =
+    !!w && !!me && (w.prepared_by === me.user.id || w.reviews.some((r) => r.action === "submitted" && r.actor_id === me.user.id));
+  const lastReject = w ? [...w.reviews].reverse().find((r) => r.action === "rejected") : undefined;
 
   async function act(name: string, fn: () => Promise<unknown>) {
     setBusy(name);
@@ -46,25 +49,31 @@ export default function WorkpaperDetail() {
     if (!w) return;
     await act(kind, () =>
       kind === "xlsx"
-        ? downloadAndShare(api.http, api.workpapers.xlsxPath(w.id), `${w.template_code}.xlsx`, XLSX)
-        : downloadAndShare(api.http, api.workpapers.binderPath(w.id), `${w.template_code}-binder.pdf`, "application/pdf"),
+        ? downloadAndShare(api, `/workpapers/${w.id}/xlsx`, `${w.template_code}-v${w.version}.xlsx`, XLSX_MIME)
+        : downloadAndShare(api, `/workpapers/${w.id}/binder`, `${w.template_code}-v${w.version}-binder.pdf`, "application/pdf"),
     );
   }
 
   return (
     <Screen refreshing={q.loading} onRefresh={q.reload}>
-      <Stack.Screen options={{ title: w?.template_code ?? "Workpaper" }} />
+      <Stack.Screen options={{ title: w ? w.template_code.replace(/_/g, " ") : "Workpaper" }} />
       <ErrorBox message={q.error} onRetry={q.reload} />
       {!w && q.loading ? <Loading /> : null}
       {w ? (
         <>
           <Card>
             <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+              <Badge label={w.label} />
               <Badge label={w.status} />
-              {w.stale ? <Badge label="stale: inputs changed" tone="warning" /> : null}
               {fourEyes ? <Badge label="four-eyes on" tone="muted" /> : null}
+              {w.manifest.verification && !w.manifest.verification.ok ? <Badge label="formula check failed" tone="danger" /> : null}
             </View>
-            {w.reject_reason ? <P style={{ color: t.danger }}>Rejected: {w.reject_reason}</P> : null}
+            <P muted>
+              Template {w.template_code} v{w.template_version} · version {w.version} · generated {formatDate(w.created_at)}
+            </P>
+            {w.submitted_at ? <P muted>Submitted {formatDate(w.submitted_at)}</P> : null}
+            {w.approved_at ? <P muted>Approved {formatDate(w.approved_at)}</P> : null}
+            {w.status === "rejected" && lastReject?.reason ? <P style={{ color: t.danger }}>Rejected: {lastReject.reason}</P> : null}
             {fourEyes && isAuthor && w.status === "in_review" ? (
               <P muted>You prepared this workpaper, so another reviewer must approve it.</P>
             ) : null}
@@ -74,23 +83,35 @@ export default function WorkpaperDetail() {
             <View accessibilityRole="alert">
               <ErrorBox message={err.message} />
               {err.reasons.map((r, i) => (
-                <P key={i} style={{ color: t.danger }}>• {r}</P>
+                <P key={i} style={{ color: t.danger }}>
+                  • {r}
+                </P>
               ))}
             </View>
           ) : null}
 
           <H2>Review</H2>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-            {canWrite(me) && (w.status === "draft" || w.status === "rejected") ? (
+            {canWrite(me) && (w.status === "prepared" || w.status === "rejected" || w.status === "draft") ? (
               <Button title="Submit for review" busy={busy === "submit"} onPress={() => act("submit", () => api.workpapers.submit(w.id))} />
             ) : null}
-            {canReview(me) && w.status === "in_review" ? (
+            {canApprove(me) && w.status === "in_review" ? (
               <>
                 <Button title="Approve" busy={busy === "approve"} onPress={() => act("approve", () => api.workpapers.approve(w.id))} />
                 <Button title="Reject" kind="danger" onPress={() => setRejecting(true)} />
               </>
             ) : null}
           </View>
+          {w.reviews.length ? (
+            <Card>
+              {w.reviews.map((r, i) => (
+                <P key={i} muted style={{ fontSize: 13 }}>
+                  {formatDate(r.at)} · {r.action}
+                  {r.reason ? `: ${r.reason}` : ""}
+                </P>
+              ))}
+            </Card>
+          ) : null}
 
           <H2>Download & share</H2>
           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

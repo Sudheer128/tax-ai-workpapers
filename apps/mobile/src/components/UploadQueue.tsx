@@ -7,8 +7,8 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { View } from "react-native";
 import { useAuth } from "../auth/AuthContext";
 import { ApiError } from "../api/client";
-import { NetworkError, uploadOne, type LocalFile } from "../api/upload";
-import type { TaxDocument, UploadSource } from "../api/types";
+import { isNetworkError, uploadOne, type LocalFile } from "../api/upload";
+import type { DocSource, Document } from "../api/types";
 import { safeDelete } from "../lib/tempfiles";
 import { useTheme } from "../theme/ThemeContext";
 import { Badge, Button, Card, P } from "./ui";
@@ -21,10 +21,10 @@ export interface QueueItem {
   status: "queued" | "uploading" | "done" | "rejected" | "failed";
   progress: number;
   error?: string;
-  document?: TaxDocument;
+  document?: Document;
 }
 
-export function useUploadQueue(engagementId: string, source: UploadSource, languageHint?: string) {
+export function useUploadQueue(engagementId: string, source: DocSource) {
   const { api } = useAuth();
   const [items, setItems] = useState<QueueItem[]>([]);
   const itemsRef = useRef(items);
@@ -44,11 +44,10 @@ export function useUploadQueue(engagementId: string, source: UploadSource, langu
         patch(next.key, { status: "uploading", progress: 0, error: undefined });
         itemsRef.current = itemsRef.current.map((x) => (x.key === next.key ? { ...x, status: "uploading" } : x));
         try {
-          const r = await uploadOne(api.http, {
+          const r = await uploadOne(api, {
             engagementId,
             file: next.file,
             source,
-            languageHint,
             onProgress: (f) => patch(next.key, { progress: f }),
           });
           if (r.ok) {
@@ -59,8 +58,11 @@ export function useUploadQueue(engagementId: string, source: UploadSource, langu
             patch(next.key, { status: "rejected", error: r.error ?? "rejected by server" });
           }
         } catch (e) {
-          const msg =
-            e instanceof NetworkError ? e.message : e instanceof ApiError ? `${e.message} (${e.status})` : String(e);
+          const msg = isNetworkError(e)
+            ? "Network error. Check your connection and retry."
+            : e instanceof ApiError
+              ? `${e.message} (${e.status})`
+              : String(e);
           patch(next.key, { status: "failed", error: msg });
           if (e instanceof ApiError && e.status === 401) break;
         }
@@ -68,7 +70,7 @@ export function useUploadQueue(engagementId: string, source: UploadSource, langu
     } finally {
       running.current = false;
     }
-  }, [api, engagementId, source, languageHint]);
+  }, [api, engagementId, source]);
 
   const enqueue = useCallback(
     (add: Omit<QueueItem, "status" | "progress">[]) => {
@@ -107,7 +109,7 @@ export function UploadQueueView({ items, onRetry }: { items: QueueItem[]; onRetr
         <View key={x.key} style={{ marginVertical: 6 }}>
           <View style={{ flexDirection: "row", alignItems: "center" }}>
             <P style={{ flex: 1 }}>{x.file.name}</P>
-            <Badge label={x.status === "done" ? (x.document?.status ?? "uploaded") : x.status} />
+            <Badge label={x.document ? x.document.status : x.status} />
           </View>
           {x.status === "uploading" || x.status === "done" ? (
             <View

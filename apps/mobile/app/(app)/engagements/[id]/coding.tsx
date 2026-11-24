@@ -1,29 +1,28 @@
 /**
  * AI transaction coding suggestions (F-035). Swipe right to accept, left to reject (buttons too, for
  * accessibility). The code can be corrected before accepting, and "Accept all remaining" is a bulk
- * action. Nothing is posted until the reviewer taps Submit (never auto-posts).
+ * action. Nothing is posted until a reviewer taps Submit (never auto-posts).
+ *  - GET  /engagements/{id}/coding-suggestions          pending suggestions
+ *  - POST /engagements/{id}/coding-suggestions          generate (write permission)
+ *  - POST /coding-suggestions/apply {items:[{txn_id, account_code?, accept}]}  (review permission)
  */
 import React, { useMemo, useRef, useState } from "react";
 import { Animated, PanResponder, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
-import { useAuth } from "../../../../src/auth/AuthContext";
+import { canReview, canWrite, useAuth } from "../../../../src/auth/AuthContext";
 import { AIDraftLabel, Badge, Button, Card, Empty, ErrorBox, Input, Loading, Money, P, Screen } from "../../../../src/components/ui";
 import { errorMessage, useQuery, useSensitiveScreen } from "../../../../src/lib/hooks";
 import { formatDate } from "../../../../src/lib/money";
 import { useTheme } from "../../../../src/theme/ThemeContext";
-import type { CodingApplyItem, CodingSuggestion } from "../../../../src/api/types";
+import type { CodingApplyIn, CodingSuggestion } from "../../../../src/api/types";
+
+type ApplyItem = CodingApplyIn["items"][number];
 
 const THRESHOLD = 110;
 
-function SwipeCard({
-  s,
-  onDecide,
-}: {
-  s: CodingSuggestion;
-  onDecide: (accept: boolean, code: string) => void;
-}) {
+function SwipeCard({ s, onDecide }: { s: CodingSuggestion; onDecide: (accept: boolean, code: string) => void }) {
   const t = useTheme();
-  const [code, setCode] = useState(s.account_code);
+  const [code, setCode] = useState(s.suggested_code);
   const x = useRef(new Animated.Value(0)).current;
   const codeRef = useRef(code);
   codeRef.current = code;
@@ -60,19 +59,17 @@ function SwipeCard({
         </View>
         <View style={{ flexDirection: "row", alignItems: "center", marginTop: 6 }}>
           <View style={{ flex: 1 }}>
-            <P>{s.description ?? "Transaction"}</P>
-            <P muted>{formatDate(s.txn_date)}</P>
+            <P>{s.description || "Transaction"}</P>
+            <P muted>
+              {formatDate(s.txn_date)} · {s.direction}
+            </P>
           </View>
           <Money paise={s.amount_paise} refType="transaction" refId={s.txn_id} />
         </View>
-        <P muted style={{ marginTop: 6 }}>
-          Current: {s.current_account_code ?? "uncoded"} → suggested
-        </P>
+        <P muted style={{ marginTop: 6 }}>Suggested account code (edit to correct)</P>
         <Input value={code} onChangeText={setCode} accessibilityLabel="Account code" autoCapitalize="none" />
-        {s.reason ? <P muted>Why: {s.reason}</P> : null}
-        {s.confidence !== null && s.confidence !== undefined ? (
-          <Badge label={`${Math.round(s.confidence * 100)}% confidence`} tone={s.confidence >= 0.8 ? "success" : "warning"} />
-        ) : null}
+        {s.reason ? <P muted>Why (AI draft): {s.reason}</P> : null}
+        <Badge label={`${Math.round(s.confidence * 100)}% confidence`} tone={s.confidence >= 0.8 ? "success" : "warning"} />
         <View style={{ flexDirection: "row", gap: 8, marginTop: 6 }}>
           <Button title="Reject" kind="secondary" style={{ flex: 1 }} onPress={() => onDecide(false, code)} />
           <Button title="Accept" style={{ flex: 1 }} onPress={() => onDecide(true, code)} disabled={!code.trim()} />
@@ -85,30 +82,49 @@ function SwipeCard({
 export default function Coding() {
   useSensitiveScreen("coding");
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { api } = useAuth();
-  const q = useQuery(() => api.ai.codingSuggestions(id), [id], { refetchOnFocus: false });
-  const [decisions, setDecisions] = useState<Record<string, CodingApplyItem>>({});
-  const [busy, setBusy] = useState(false);
+  const { api, me } = useAuth();
+  const q = useQuery(() => api.ai.listCodingSuggestions(id, "pending"), [id], { refetchOnFocus: false });
+  const [decisions, setDecisions] = useState<Record<string, ApplyItem>>({});
+  const [busy, setBusy] = useState<"generate" | "submit" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const reviewer = canReview(me);
 
-  const pending = (q.data ?? []).filter((s) => !decisions[s.txn_id]);
+  const pending = (q.data ?? []).filter((s) => s.status === "pending" && !decisions[s.txn_id]);
   const decided = Object.values(decisions);
+  const item = (s: CodingSuggestion, accept: boolean, code: string): ApplyItem => {
+    const c = code.trim();
+    // account_code only when the reviewer corrected the suggestion; the server uses suggested_code otherwise.
+    return accept && c && c !== s.suggested_code ? { txn_id: s.txn_id, account_code: c, accept } : { txn_id: s.txn_id, accept };
+  };
   const decide = (s: CodingSuggestion) => (accept: boolean, code: string) =>
-    setDecisions((d) => ({ ...d, [s.txn_id]: { txn_id: s.txn_id, account_code: code.trim() || s.account_code, accept } }));
+    setDecisions((d) => ({ ...d, [s.txn_id]: item(s, accept, code) }));
+
+  async function generate() {
+    setBusy("generate");
+    setErr(null);
+    setDone(null);
+    try {
+      q.setData(await api.ai.codingSuggestions(id));
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  }
 
   async function submit() {
-    setBusy(true);
+    setBusy("submit");
     setErr(null);
     try {
-      await api.ai.applyCoding(decided);
-      setDone(`${decided.filter((d) => d.accept).length} accepted, ${decided.filter((d) => !d.accept).length} rejected.`);
+      const r = await api.ai.applyCoding({ items: decided });
+      setDone(`${r.approved} accepted, ${r.corrected} corrected, ${r.rejected} rejected.`);
       setDecisions({});
       await q.reload();
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
@@ -124,7 +140,12 @@ export default function Coding() {
         </P>
       ) : null}
       {current ? <SwipeCard key={current.txn_id} s={current} onDecide={decide(current)} /> : null}
-      {q.data && !current ? <Empty text={q.data.length ? "All suggestions reviewed." : "No coding suggestions right now."} /> : null}
+      {q.data && !current ? (
+        <Empty text={decided.length ? "All suggestions reviewed. Submit your decisions below." : "No pending coding suggestions."} />
+      ) : null}
+      {q.data && !pending.length && !decided.length && canWrite(me) ? (
+        <Button title="Suggest codes for uncoded transactions" kind="secondary" busy={busy === "generate"} onPress={generate} />
+      ) : null}
       {pending.length > 1 ? (
         <Button
           title={`Accept all ${pending.length} remaining as suggested`}
@@ -132,7 +153,7 @@ export default function Coding() {
           onPress={() =>
             setDecisions((d) => {
               const next = { ...d };
-              for (const s of pending) next[s.txn_id] = { txn_id: s.txn_id, account_code: s.account_code, accept: true };
+              for (const s of pending) next[s.txn_id] = { txn_id: s.txn_id, accept: true };
               return next;
             })
           }
@@ -140,7 +161,11 @@ export default function Coding() {
       ) : null}
       {decided.length ? (
         <>
-          <Button title={`Submit ${decided.length} decision(s)`} onPress={submit} busy={busy} />
+          {reviewer ? (
+            <Button title={`Submit ${decided.length} decision(s)`} onPress={submit} busy={busy === "submit"} />
+          ) : (
+            <P muted>Only a reviewer can apply coding decisions.</P>
+          )}
           <Button title="Undo all" kind="ghost" onPress={() => setDecisions({})} />
         </>
       ) : null}

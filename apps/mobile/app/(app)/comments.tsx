@@ -16,7 +16,7 @@ export default function Comments() {
   const p = useLocalSearchParams<{ refType: string; refId: string; refVersion?: string; documentId?: string; pageNo?: string }>();
   const { api } = useAuth();
   const t = useTheme();
-  const comments = useQuery(() => api.comments.list(p.refType, p.refId), [p.refType, p.refId]);
+  const comments = useQuery(() => api.platform.comments({ ref_type: p.refType, ref_id: p.refId }), [p.refType, p.refId]);
   const members = useQuery(() => api.firm.members().catch(() => [] as Member[]), [api], { refetchOnFocus: false });
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<Member[]>([]);
@@ -42,7 +42,7 @@ export default function Comments() {
     setErr(null);
     try {
       const live = mentions.filter((m) => body.includes(`@${m.name}`));
-      await api.comments.create({
+      await api.platform.addComment({
         ref_type: p.refType,
         ref_id: p.refId,
         ref_version: p.refVersion ?? null,
@@ -74,10 +74,11 @@ export default function Comments() {
         {(comments.data ?? []).map((c) => (
           <Card key={c.id}>
             <P muted style={{ fontSize: 13 }}>
-              {c.author_name ?? (c.author_id ? byId.get(c.author_id) : null) ?? "Someone"} · {formatDate(c.created_at)}
+              {byId.get(c.author_id) ?? "Former member"} · {formatDate(c.created_at)}
               {c.page_no ? ` · p.${c.page_no}` : ""}
               {c.ref_version ? ` · v${c.ref_version}` : ""}
             </P>
+            {c.stale ? <P style={{ color: t.warning, fontSize: 13 }}>Made on an earlier version (now {c.current_version ?? "changed"}).</P> : null}
             <P>{c.body}</P>
             {c.mentions.length ? (
               <P muted style={{ fontSize: 13 }}>Mentioned: {c.mentions.map((m) => byId.get(m) ?? "user").join(", ")}</P>

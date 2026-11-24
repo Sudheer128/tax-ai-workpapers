@@ -2,7 +2,6 @@ import React, { useEffect, useState } from "react";
 import { Image, Switch, View } from "react-native";
 import { biometricAvailable, useAuth } from "../../../src/auth/AuthContext";
 import { Badge, Button, Card, ErrorBox, H2, P, Screen } from "../../../src/components/ui";
-import { LanguagePicker, useCaptureLanguage } from "../../../src/components/LanguagePicker";
 import { registerForPush } from "../../../src/lib/push";
 import { errorMessage } from "../../../src/lib/hooks";
 import { useTheme } from "../../../src/theme/ThemeContext";
@@ -15,7 +14,6 @@ export default function Settings() {
   const [bioAvail, setBioAvail] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [lang, setLang] = useCaptureLanguage();
 
   useEffect(() => {
     biometricAvailable().then(setBioAvail, () => setBioAvail(false));
@@ -95,11 +93,6 @@ export default function Settings() {
           }}
         />
         {msg ? <P muted>{msg}</P> : null}
-      </Card>
-
-      <Card>
-        <H2>Capture</H2>
-        <LanguagePicker value={lang} onChange={setLang} />
       </Card>
 
       <ErrorBox message={err} />

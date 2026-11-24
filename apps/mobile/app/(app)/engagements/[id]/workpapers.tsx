@@ -20,14 +20,13 @@ export default function Workpapers() {
         <Card key={w.id} onPress={() => router.push({ pathname: "/workpapers/[id]", params: { id: w.id } })}>
           <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
             <View style={{ flex: 1 }}>
-              <H2>{w.template_code}</H2>
+              <H2>{w.template_code.replace(/_/g, " ")}</H2>
               <P muted>
-                {w.template_version ? `v${w.template_version} · ` : ""}
-                {w.created_at ? formatDate(w.created_at) : ""}
+                template v{w.template_version} · version {w.version} · {formatDate(w.created_at)}
               </P>
             </View>
+            <Badge label={w.label} />
             <Badge label={w.status} />
-            {w.stale ? <Badge label="stale" tone="warning" /> : null}
           </View>
         </Card>
       ))}
