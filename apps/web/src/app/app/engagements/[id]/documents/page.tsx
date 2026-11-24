@@ -1,7 +1,7 @@
 "use client";
 import { Fragment, Suspense, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { DOC_TYPES, type Anomaly, type DocPatch, type Document, type DuplicateAction, type ExtractedField } from "@taxai/shared-ts";
+import { DOC_TYPES, type AnomalyReport, type DocPatch, type Document, type DuplicateAction, type ExtractedField } from "@taxai/shared-ts";
 import { api, saveDownload } from "@/lib/api";
 import { useAction, usePoll, useQuery } from "@/lib/hooks";
 import { useEngagement } from "@/lib/engagement";
@@ -121,7 +121,8 @@ function DocRow({ d, canWrite, onChange, expanded, onToggle, original }: { d: Do
 function DocDetail({ d }: { d: Document }) {
   const { engagement: e } = useEngagement();
   const fields = useQuery<ExtractedField[]>(() => api.documents.fields(d.id), [d.id, d.status]);
-  const anomalies = useQuery<Anomaly[]>(() => api.documents.anomalies(d.id), [d.id, d.status]);
+  const anomalies = useQuery<AnomalyReport>(() => api.documents.anomalies(d.id), [d.id, d.status]);
+  const hints = anomalies.data?.hints ?? [];
   return (
     <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
       <div>
@@ -132,11 +133,11 @@ function DocDetail({ d }: { d: Document }) {
               const ev = { refType: "field" as const, refId: f.id, label: f.field_key, engagementId: e.id };
               return (
                 <tr key={f.id}>
-                  <td className={td}>{humanize(f.field_key)}{f.critical && <Badge tone="red" className="ml-1">critical</Badge>}</td>
+                  <td className={td}>{humanize(f.field_key)}{f.critical && <Badge tone="red" className="ml-1">critical</Badge>}{f.review_reason && <span className="block text-xs text-amber-800">{f.review_reason}</span>}</td>
                   <td className={td}>{f.data_type === "money" ? <Amount paise={f.value_paise} ev={ev} /> : <EvidenceLink ev={ev}>{f.data_type === "date" ? fmtDate(f.value_date) : f.value_text ?? "—"}</EvidenceLink>}</td>
                   <td className={td}><Confidence value={f.confidence} /></td>
                   <td className={td}><StatusChip status={f.status} /></td>
-                  <td className={`${td} text-xs text-slate-600`}>p.{f.page_no ?? "—"} · {f.extractor} {f.parser_version}</td>
+                  <td className={`${td} text-xs text-slate-600`}>{f.page_no ? `p.${f.page_no}` : "row"} · {f.extractor} {f.parser_version}{f.snippet && <span className="block max-w-64 truncate font-mono" title={f.snippet}>{f.snippet}</span>}</td>
                 </tr>
               );
             })}
@@ -146,14 +147,15 @@ function DocDetail({ d }: { d: Document }) {
       <div className="space-y-4">
         <div>
           <h3 className="mb-1 text-sm font-semibold">Anomaly hints <span className="font-normal text-slate-600">(informational only)</span></h3>
-          {anomalies.loading ? <Loading /> : anomalies.error ? <p className="text-xs text-slate-600">No anomaly checks available.</p> : (anomalies.data ?? []).length === 0 ? <p className="text-sm text-slate-600">No inconsistencies detected.</p> : (
-            <ul className="space-y-1">
-              {anomalies.data!.map((a, i) => (
-                <li key={i} className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-950">
-                  {a.page_no ? <EvidenceLink ev={{ documentId: d.id, pageNo: a.page_no, bbox: a.bbox ?? null, documentName: d.original_filename, label: "Anomaly hint" }}>{a.message}</EvidenceLink> : a.message}
-                  <span className="block text-[11px] text-amber-800">A pattern worth checking — not a finding of tampering or fraud.</span>
+          {anomalies.loading ? <Loading /> : anomalies.error ? <ErrorBox error={anomalies.error} /> : hints.length === 0 ? <p className="text-sm text-slate-600">No inconsistencies detected.</p> : (
+            <ul className="max-h-80 space-y-1 overflow-y-auto">
+              {hints.map((a) => (
+                <li key={a.id} className="rounded border border-amber-200 bg-amber-50 p-2 text-xs text-amber-950">
+                  <span className="font-semibold">{humanize(a.code)}</span>{" "}
+                  {a.page_no ? <EvidenceLink ev={{ documentId: d.id, pageNo: a.page_no, bbox: a.bbox, documentName: d.generated_name ?? d.original_filename, label: humanize(a.code), engagementId: e.id }}>{a.message}</EvidenceLink> : a.message}
                 </li>
               ))}
+              {anomalies.data && <li className="text-[11px] text-amber-800">{anomalies.data.disclaimer}</li>}
             </ul>
           )}
         </div>

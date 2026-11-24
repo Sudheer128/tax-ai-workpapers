@@ -12,7 +12,7 @@ import type { ExtractedField } from "../../../src/api/types";
 function FieldValue({ f }: { f: ExtractedField }) {
   const t = useTheme();
   const router = useRouter();
-  if (f.value_paise !== null && f.value_paise !== undefined) return <Money paise={f.value_paise} refType="field" refId={f.id} />;
+  if (f.value_paise !== null) return <Money paise={f.value_paise} refType="field" refId={f.id} />;
   const text = f.value_date ? formatDate(f.value_date) : f.value_text ?? "—";
   return (
     <Pressable
@@ -74,11 +74,13 @@ export default function DocumentDetail() {
             </View>
             <View style={{ alignItems: "flex-end" }}>
               <Badge label={f.status} />
-              {f.confidence !== null ? <P muted style={{ fontSize: 12 }}>{Math.round(f.confidence * 100)}% conf.</P> : null}
+              <P muted style={{ fontSize: 12 }}>{Math.round(f.confidence * 100)}% conf.</P>
             </View>
           </View>
+          {f.review_reason ? <P muted style={{ fontSize: 12 }}>Review: {f.review_reason}</P> : null}
           <P muted style={{ fontSize: 12 }}>
-            p.{f.page_no ?? "?"} · {f.extractor ?? "?"} {f.parser_version ?? ""}
+            {f.page_no ? `p.${f.page_no} · ` : ""}
+            {f.extractor} {f.parser_version}
           </P>
         </Card>
       ))}

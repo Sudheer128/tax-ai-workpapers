@@ -20,11 +20,12 @@ function SignupForm() {
     setBusy(true); setErr(null);
     try {
       demoSession.clear();
-      track("signup_start");
       await api.auth.signup(f);
       let ref: string | null = sp.get("ref");
       try { ref = ref ?? localStorage.getItem("taxai_referral_code"); } catch { /* ignore */ }
-      track("signup_complete", ref ? { referral_code: ref } : {});
+      track("signup_completed", { source: ref ? "referral" : "direct" });
+      // The code is redeemed right after MFA enrolment (redeem needs a full session).
+      if (ref) { try { localStorage.setItem("taxai_referral_code", ref); } catch { /* ignore */ } }
       router.push("/mfa?mode=enroll&next=/app");
     } catch (e) { setErr(e); setBusy(false); }
   }

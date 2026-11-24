@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useMemo } from "react";
-import type { FirmTheme } from "../api/types";
+import type { FirmTheme } from "./themeCore";
 import { DEFAULT_THEME, themeFrom, type Theme } from "./themeCore";
 
 export { DEFAULT_THEME, onColor, themeFrom, type Theme } from "./themeCore";

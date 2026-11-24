@@ -5,7 +5,7 @@
  * before anything is sent (F-055).
  */
 import { useCallback, useRef, useState, type DragEvent } from "react";
-import type { BillingPlan, BillingUsage, Document, DocSource } from "@taxai/shared-ts";
+import type { BillingPlan, Document, DocSource } from "@taxai/shared-ts";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useQuery } from "@/lib/hooks";
 import { track } from "@/lib/analytics";
@@ -32,7 +32,6 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
   const [fatal, setFatal] = useState<unknown>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
-  const usage = useQuery<BillingUsage>(() => api.platform.billingUsage(), [], !compact);
   const plan = useQuery<BillingPlan>(() => api.platform.billingPlan(), [], !compact);
 
   const patch = (key: string, p: Partial<Item>) => setItems((prev) => prev.map((i) => (i.key === key ? { ...i, ...p } : i)));
@@ -65,14 +64,14 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
       return { key: `${Date.now()}-${i}-${f.name}`, file: f, name: rel || f.name, progress: 0, state: err ? "error" : "queued", error: err ?? undefined };
     });
     setItems((p) => [...fresh, ...p]);
-    track("upload", { files: files.length });
+    track("upload_completed", { doc_count: files.length, source });
     // Small concurrency pool.
     const queue = fresh.filter((i) => i.state === "queued");
     const workers = Array.from({ length: Math.min(3, queue.length) }, async () => {
       while (queue.length) { const next = queue.shift()!; await uploadItem(next); }
     });
     await Promise.all(workers);
-    void usage.reload();
+    void plan.reload();
   }
 
   function onDrop(e: DragEvent) {
@@ -80,19 +79,19 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
     if (e.dataTransfer.files?.length) void addFiles(e.dataTransfer.files);
   }
 
-  const remaining = usage.data?.credits_remaining;
-  const costs = plan.data?.credit_costs;
+  const remaining = plan.data?.remaining_credits;
+  const rates = plan.data?.credit_rates;
   const outOfCredits = typeof remaining === "number" && remaining <= 0;
   const done = items.filter((i) => i.state === "done").length;
   const failed = items.filter((i) => i.state === "error").length;
 
   return (
     <div className="space-y-3">
-      {!compact && (usage.data || plan.data) && (
+      {!compact && plan.data && (
         <div className={cx("flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border px-3 py-2 text-sm", outOfCredits ? "border-red-300 bg-red-50 text-red-900" : "border-slate-200 bg-slate-50 text-slate-800")} role="status">
-          <span><strong>Credits remaining:</strong> <span className="num">{remaining ?? "—"}</span>{usage.data?.credits_included !== undefined && <> of <span className="num">{usage.data.credits_included}</span></>}</span>
-          {costs && <span>Cost: {Object.entries(costs).map(([k, v]) => `${v} credit${v === 1 ? "" : "s"} per ${k.replace(/_/g, " ")}`).join(" · ")}</span>}
-          {plan.data?.limits && <span>Limits: {Object.entries(plan.data.limits).map(([k, v]) => `${k.replace(/_/g, " ")} ${v}`).join(" · ")}</span>}
+          <span><strong>Credits remaining:</strong> <span className="num">{remaining}</span> of <span className="num">{plan.data.allowance}</span> ({plan.data.plan.name})</span>
+          {rates && <span>Cost: {Object.entries(rates).filter(([, v]) => v > 0).map(([k, v]) => `${v} credit${v === 1 ? "" : "s"} per ${k.replace(/_/g, " ").replace(/ processed$/, "")}`).join(" · ")}</span>}
+          <span>Room for about <span className="num">{plan.data.files_you_can_upload}</span> more files</span>
           <span>Max {MAX_MB} MB per file</span>
           {outOfCredits && <a href="/app/settings/billing" className="font-medium underline">Top up before uploading</a>}
         </div>

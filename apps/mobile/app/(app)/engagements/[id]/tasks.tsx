@@ -8,7 +8,7 @@ import { useQuery } from "../../../../src/lib/hooks";
 export default function EngagementTasks() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api } = useAuth();
-  const q = useQuery(() => api.tasks.forEngagement(id), [id]);
+  const q = useQuery(() => api.platform.tasks(id), [id]);
   return (
     <Screen refreshing={q.loading} onRefresh={q.reload}>
       <ErrorBox message={q.error} onRetry={q.reload} />

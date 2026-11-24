@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import type { ChecklistAdvice, ChecklistItem, OutboxMessage, PortalRequest } from "@taxai/shared-ts";
+import type { ChecklistAdvice, ChecklistItem, OutreachOut, PortalRequest } from "@taxai/shared-ts";
 import { api } from "@/lib/api";
 import { useAction, useQuery } from "@/lib/hooks";
 import { useEngagement } from "@/lib/engagement";
@@ -12,11 +12,12 @@ export default function Checklist() {
   const { engagement: e } = useEngagement();
   const { can } = useSession();
   const items = useQuery<ChecklistItem[]>(() => api.platform.checklist(e.id), [e.id]);
-  const requests = useQuery<PortalRequest[]>(() => api.platform.portalRequests(), []);
+  const requests = useQuery<PortalRequest[]>(() => api.platform.portalRequests({ engagement_id: e.id }), [e.id]);
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [title, setTitle] = useState("Documents needed for your return");
   const [advice, setAdvice] = useState<ChecklistAdvice | null>(null);
-  const [draft, setDraft] = useState<OutboxMessage | null>(null);
+  const [draft, setDraft] = useState<OutreachOut | null>(null);
+  const [recipient, setRecipient] = useState("");
   const update = (n: ChecklistItem) => items.setData((p) => (p ?? []).map((x) => (x.id === n.id ? { ...x, ...n } : x)));
 
   const createReq = useAction(async () => {
@@ -24,11 +25,11 @@ export default function Checklist() {
     requests.setData((p) => [r, ...(p ?? [])]); setPicked({});
   });
   const getAdvice = useAction(async () => setAdvice(await api.ai.checklistAdvice(e.id)));
-  const outreach = useAction(async () => setDraft(await api.ai.outreachDraft(e.id)));
+  const outreach = useAction(async () => setDraft(await api.ai.outreachDraft(e.id, { channel: "email", recipient: recipient.trim() || null })));
 
   const list = items.data ?? [];
   const counts = { missing: list.filter((i) => i.status === "missing").length, received: list.filter((i) => i.status === "received").length, waived: list.filter((i) => i.status === "waived").length };
-  const engRequests = (requests.data ?? []).filter((r) => r.engagement_id === e.id);
+  const engRequests = requests.data ?? [];
 
   return (
     <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
@@ -39,7 +40,7 @@ export default function Checklist() {
             {list.map((i) => <ChecklistRow key={i.id} i={i} canEdit={can("write")} picked={!!picked[i.id]} onPick={(v) => setPicked({ ...picked, [i.id]: v })} onChange={update} />)}
           </ul>
         )}
-        {can("write") && <AddItem onAdd={async (label) => { const n = await api.platform.addChecklistItem(e.id, { code: "custom", label, required: true }); items.setData((p) => [...(p ?? []), n]); }} />}
+        {can("write") && <AddItem onAdd={async (label) => { const n = await api.platform.addChecklistItem(e.id, { code: `custom_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 40)}`, label, required: true }); items.setData((p) => [...(p ?? []), n]); }} />}
       </Card>
 
       <div className="space-y-5">
@@ -51,24 +52,26 @@ export default function Checklist() {
             <ErrorBox error={createReq.error} />
             <h3 className="mt-4 text-sm font-semibold">Requests for this engagement</h3>
             {requests.loading ? <Loading /> : requests.error ? <ErrorBox error={requests.error} /> : engRequests.length === 0 ? <p className="text-sm text-slate-600">None yet.</p> :
-              <ul className="mt-1 space-y-1 text-sm">{engRequests.map((r) => <li key={r.id} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1"><span>{r.title} <span className="text-xs text-slate-600">({r.checklist_item_ids.length} items)</span></span>{r.status && <StatusChip status={r.status} />}</li>)}</ul>}
+              <ul className="mt-1 space-y-1 text-sm">{engRequests.map((r) => <li key={r.id} className="flex items-center justify-between rounded border border-slate-200 px-2 py-1"><span>{r.title} <span className="text-xs text-slate-600">({r.items.filter((i) => i.status === "received").length}/{r.items.length} received)</span></span><StatusChip status={r.status} /></li>)}</ul>}
           </Card>
         )}
         <Card title="Checklist advice" actions={<Button size="sm" variant="secondary" onClick={() => getAdvice.run()} busy={getAdvice.busy}>Get advice</Button>}>
           <ErrorBox error={getAdvice.error} />
           {advice ? (
             <div className="space-y-2 text-sm"><AiDraft />
-              {advice.text && <p className="whitespace-pre-wrap">{advice.text}</p>}
-              {advice.items?.map((a, i) => <p key={i}><strong>{a.label ?? a.code}:</strong> {a.advice}</p>)}
+              {advice.missing.length === 0 ? <p>Nothing is missing: {advice.received_count} items received.</p> :
+                advice.missing.map((a) => <p key={a.id}><strong>{a.label}:</strong> {a.advice}</p>)}
+              {advice.waived.length > 0 && <p className="text-xs text-slate-600">{advice.waived.length} waived items are not chased.</p>}
             </div>
           ) : <p className="text-sm text-slate-600">Ask AI which gaps matter most for this engagement type and year.</p>}
         </Card>
         {can("write") && (
           <Card title="Follow up with the client (F-043)">
             <p className="text-sm text-slate-700">Drafts a specific message from the open gaps. It goes to the outbox as a draft: <strong>nothing is sent without a person approving it</strong>.</p>
+            <TextField label="Recipient email (optional if the client has a portal login)" type="email" value={recipient} onChange={(ev) => setRecipient(ev.target.value)} />
             <Button className="mt-2" variant="secondary" onClick={() => outreach.run()} busy={outreach.busy}>Draft follow-up message</Button>
             <ErrorBox error={outreach.error} />
-            {draft && <div className="mt-3 rounded border border-violet-200 bg-violet-50 p-2 text-sm"><AiDraft /> <p className="mt-1 font-medium">{draft.subject}</p><p className="whitespace-pre-wrap">{draft.body}</p><Link className="mt-1 inline-block font-medium text-brand underline" href="/app/outbox">Review and approve in Outbox</Link></div>}
+            {draft && <div className="mt-3 rounded border border-violet-200 bg-violet-50 p-2 text-sm"><AiDraft /> <p className="mt-1 text-xs text-slate-600">To {draft.outbox_message.recipient} · covers {draft.items.map((i) => i.label).join(", ")}</p><p className="mt-1 font-medium">{draft.outbox_message.subject}</p><p className="whitespace-pre-wrap">{draft.outbox_message.body}</p><p className="mt-1 text-xs text-slate-600">{draft.note}</p><Link className="mt-1 inline-block font-medium text-brand underline" href="/app/outbox">Review and approve in Outbox</Link></div>}
           </Card>
         )}
       </div>

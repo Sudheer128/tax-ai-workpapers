@@ -1,7 +1,8 @@
 # Tax Workpapers: mobile app (Expo, iOS + Android)
 
 Expo SDK 54 · React Native 0.81 · expo-router 6 · TypeScript (strict). All versions are pinned exactly in `package.json`.
-Every screen calls the real `/v1` API (docs/API_CONTRACT.md). There is no mock data.
+Every screen calls the real `/v1` API through the shared client in `packages/shared-ts` (see "API client" below). There is no
+mock data.
 
 ## Run
 
@@ -20,9 +21,9 @@ npx expo start                # press a (Android), i (iOS) or w (web smoke)
 Checks:
 ```bash
 npm run typecheck             # tsc --noEmit
-npm test                      # pure-logic unit tests (money, AI-09 quality heuristic, theme, API errors)
+npm test                      # pure-logic unit tests (money, dates, AI-09 quality heuristic, theme, API errors, 401 retry)
 npm run doctor                # expo-doctor
-npm run export:web            # web smoke build
+npm run export:web            # web smoke build (writes dist/, which is gitignored)
 API_URL=http://localhost:8000 npm run smoke   # live test of the client against a running API (creates a synthetic firm)
 ```
 
@@ -57,10 +58,11 @@ described in the expo-share-intent README (patch-package postinstall).
 | Outbox | approve AI-drafted client messages (no sending from mobile) | F-043 |
 | Push | Expo push token → POST /devices; tapping a notification with `data.url` deep-links | (platform) |
 | Branding | colours/logo from `/auth/me` firm.theme (validated hex / https only); firm switcher | F-056 |
-| Language | capture language hint (10 Indian languages) sent with uploads | F-016 |
 
-All AI output carries an **AI draft** label. Money is formatted from integer paise with Indian grouping (`₹1,23,456.78`) by
-integer maths only (`src/lib/money.ts`).
+All AI output (exception explanations, Ask answers, coding suggestions, AI-drafted outbox messages) carries an **AI draft**
+label. Money is integer paise, formatted with the shared `formatINR` (Indian grouping, `₹1,23,456.78`, integer maths only).
+The document language is detected on the server (`Document.language`); the API has no upload-time language hint, so the app
+does not send one.
 
 ## AI-09 on-device quality heuristic (`src/lib/qualityCore.ts`)
 The image is downscaled to 320 px wide and decoded in JS (jpeg-js). Then:
@@ -93,6 +95,33 @@ warning, and the server runs its own quality stage.
 6. Push: for iOS, let EAS manage the APNs key. For Android, upload the FCM v1 service-account JSON (`eas credentials`).
 7. expo-share-intent adds an iOS share-extension target. Keep `eas.json` and the `projectId` committed so EAS does not add a duplicate `appExtensions` entry.
 
-## Switching to packages/shared-ts
-`src/api/types.ts` and `src/api/client.ts` (`createHttp` + `createApi`) are framework-free and typed from the contract.
-To switch, replace the imports with the shared package. `upload.ts` (XHR with progress) stays mobile-specific.
+## API client (packages/shared-ts)
+The app does not define its own API shapes. It depends on `"@taxai/shared-ts": "file:../../packages/shared-ts"` (the same
+way `apps/web` does), which provides:
+- `models.ts`: request types generated from `docs/openapi.json`, response types verified against the live API;
+- `client.ts`: `createApiClient({ baseUrl, auth: "bearer", getToken, onError })`, `ApiError` (`status`, `detail`, `reasons`,
+  `needsMfa`), and XHR multipart uploads with progress that accept React Native `{uri, name, type}` files;
+- `money.ts`: `formatINR` and friends.
+
+Mobile-specific code is a thin layer on top:
+- `src/api/types.ts` only re-exports the shared types. Fix shapes in `packages/shared-ts/src/models.ts`, not here.
+- `src/api/client.ts` (`createMobileApi`) wraps `createApiClient` with bearer auth. The token comes from expo-secure-store
+  (`tokenStore` in `src/lib/secure.ts`), and `onError` does the global 401 handling: `needsMfa` goes to the MFA screen,
+  any other 401 signs out. It also adds `authHeaders()` for native downloads.
+- `src/api/retryFetch.ts` retries an authenticated 401 once after 400 ms. The API commits in a FastAPI yield dependency,
+  so a call fired right after login or MFA verify can briefly see the old session.
+- `src/api/upload.ts` + `src/components/UploadQueue.tsx`: one request per file (`files`, `source=mobile|share`),
+  progress, and retry of failed files without re-sending the ones already uploaded.
+
+**Metro resolution** (`metro.config.js`): npm links `node_modules/@taxai/shared-ts` to `packages/shared-ts`, which is
+outside the app folder. Metro only transpiles files inside its watch folders, so the config:
+- adds `packages/shared-ts` to `watchFolders`;
+- sets `resolver.nodeModulesPaths` to `apps/mobile/node_modules` only;
+- sets `disableHierarchicalLookup`, so a stray `packages/*/node_modules` can never supply a second React;
+- enables symlinks.
+
+The package ships TypeScript sources (`main: src/index.ts`), and Metro/Babel transpile them like app code. `tsc` checks them as
+part of `npm run typecheck`. Node's type stripping cannot follow the package index's extensionless re-exports, so the Node
+tests import shared modules by file, e.g. `@taxai/shared-ts/src/money.ts`.
+
+After changing `packages/shared-ts`, restart Metro with `npx expo start -c`.

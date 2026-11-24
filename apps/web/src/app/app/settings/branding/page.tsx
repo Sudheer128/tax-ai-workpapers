@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, type FormEvent } from "react";
-import type { Branding } from "@taxai/shared-ts";
+import type { Branding, DomainVerifyOut } from "@taxai/shared-ts";
 import { api } from "@/lib/api";
 import { useAction, useQuery } from "@/lib/hooks";
 import { useSession } from "@/lib/session";
@@ -11,9 +11,11 @@ export default function BrandingSettings() {
   const { can, reload } = useSession();
   const admin = can("admin");
   const q = useQuery<Branding>(() => api.firm.branding(), []);
-  const [f, setF] = useState<Branding>({ logo_url: "", primary_color: "#1f4f8a", custom_domain: "" });
-  useEffect(() => { if (q.data) setF({ logo_url: q.data.logo_url ?? "", primary_color: q.data.primary_color ?? "#1f4f8a", custom_domain: q.data.custom_domain ?? "", domain_status: q.data.domain_status }); }, [q.data]);
-  const save = useAction(async () => { q.setData(await api.firm.setBranding({ logo_url: f.logo_url || null, primary_color: f.primary_color || null, custom_domain: f.custom_domain || null })); await reload(); });
+  const [f, setF] = useState({ display_name: "", logo_url: "", primary_color: "#1f4f8a", accent_color: "", custom_domain: "" });
+  useEffect(() => { if (q.data) setF({ display_name: q.data.display_name ?? "", logo_url: q.data.logo_url ?? "", primary_color: q.data.primary_color ?? "#1f4f8a", accent_color: q.data.accent_color ?? "", custom_domain: q.data.custom_domain ?? "" }); }, [q.data]);
+  const save = useAction(async () => { q.setData(await api.firm.setBranding({ display_name: f.display_name || null, logo_url: f.logo_url || null, primary_color: f.primary_color || null, accent_color: f.accent_color || null, custom_domain: f.custom_domain || null })); await reload(); });
+  const [verify, setVerify] = useState<DomainVerifyOut | null>(null);
+  const check = useAction(async () => { const r = await api.firm.verifyDomain(); setVerify(r); q.setData(r); });
   const colorOk = !f.primary_color || /^#[0-9a-f]{6}$/i.test(f.primary_color);
   const logoOk = !f.logo_url || /^https:\/\//.test(f.logo_url);
   const domainOk = !f.custom_domain || /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(f.custom_domain);
@@ -23,6 +25,7 @@ export default function BrandingSettings() {
       {q.loading ? <Loading /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="grid gap-6 lg:grid-cols-2">
           <form className="space-y-3" onSubmit={(ev: FormEvent) => { ev.preventDefault(); void save.run(); }}>
+            <TextField label="Display name" value={f.display_name} onChange={(ev) => setF({ ...f, display_name: ev.target.value })} disabled={!admin} />
             <TextField label="Logo URL (https)" value={f.logo_url ?? ""} onChange={(ev) => setF({ ...f, logo_url: ev.target.value })} disabled={!admin} error={logoOk ? undefined : "Use an https:// URL"} />
             <div className="flex items-end gap-2">
               <TextField label="Primary colour" value={f.primary_color ?? ""} onChange={(ev) => setF({ ...f, primary_color: ev.target.value })} disabled={!admin} error={colorOk ? undefined : "Use a hex colour like #1f4f8a"} />
@@ -30,7 +33,15 @@ export default function BrandingSettings() {
               <input id="cpick" type="color" value={colorOk && f.primary_color ? f.primary_color : "#1f4f8a"} onChange={(ev) => setF({ ...f, primary_color: ev.target.value })} disabled={!admin} className="h-10 w-12 rounded border border-slate-300" />
             </div>
             <TextField label="Custom portal domain" placeholder="portal.yourfirm.in" value={f.custom_domain ?? ""} onChange={(ev) => setF({ ...f, custom_domain: ev.target.value.toLowerCase() })} disabled={!admin} error={domainOk ? undefined : "Enter a domain like portal.yourfirm.in"} />
-            {f.custom_domain && domainOk && <p className="text-xs text-slate-700">Create a <strong>CNAME</strong> record for <code>{f.custom_domain}</code> pointing to the portal host shown by your administrator; TLS is issued automatically once DNS resolves. {q.data?.domain_status && <Badge tone={q.data.domain_status === "active" ? "green" : "amber"}>{q.data.domain_status}</Badge>}</p>}
+            {q.data?.custom_domain && (q.data.domain_verified ? <p className="text-xs"><Badge tone="green">verified</Badge> {q.data.custom_domain}</p> : q.data.verification && (
+              <div className="rounded border border-amber-300 bg-amber-50 p-2 text-xs text-amber-950">
+                <p>To verify <strong>{q.data.custom_domain}</strong>, add this DNS <strong>{q.data.verification.type}</strong> record, then CNAME the domain to the portal host:</p>
+                <p className="mt-1 break-all font-mono">{q.data.verification.name} = {q.data.verification.value}</p>
+                {admin && <Button className="mt-2" size="sm" variant="secondary" type="button" onClick={() => check.run()} busy={check.busy}>Check DNS now</Button>}
+                {verify && !verify.verified && <p className="mt-1 text-red-800">{verify.detail}</p>}
+              </div>
+            ))}
+            <ErrorBox error={check.error} />
             <ErrorBox error={save.error} />
             {admin && <Button type="submit" busy={save.busy} disabled={!colorOk || !logoOk || !domainOk}>Save branding</Button>}
           </form>

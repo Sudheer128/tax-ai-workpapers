@@ -5,28 +5,28 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { canWrite, useAuth } from "../../../../src/auth/AuthContext";
 import { Badge, Button, Card, Empty, ErrorBox, H2, Loading, P, ReasonModal, Screen } from "../../../../src/components/ui";
 import { errorMessage, useQuery } from "../../../../src/lib/hooks";
-import type { ChecklistItem } from "../../../../src/api/types";
+import type { ChecklistItem, ChecklistStatus } from "../../../../src/api/types";
 
 export default function Checklist() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { api, me } = useAuth();
   const router = useRouter();
-  const q = useQuery(() => api.checklist.list(id), [id]);
+  const q = useQuery(() => api.platform.checklist(id), [id]);
   const [waiving, setWaiving] = useState<ChecklistItem | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const write = canWrite(me);
 
   const items = q.data ?? [];
   const groups: [string, ChecklistItem[]][] = [
-    ["Missing", items.filter((i) => i.status !== "received" && i.status !== "waived")],
+    ["Missing", items.filter((i) => i.status === "missing")],
     ["Received", items.filter((i) => i.status === "received")],
     ["Waived", items.filter((i) => i.status === "waived")],
   ];
 
-  async function setStatus(item: ChecklistItem, status: string, reason?: string) {
+  async function setStatus(item: ChecklistItem, status: ChecklistStatus, reason?: string) {
     setErr(null);
     try {
-      await api.checklist.update(item.id, status, reason);
+      await api.platform.updateChecklistItem(item.id, { status, waived_reason: reason ?? null });
       await q.reload();
     } catch (e) {
       setErr(errorMessage(e));
@@ -59,7 +59,7 @@ export default function Checklist() {
                 </View>
                 {item.waived_reason ? <P muted>Waived: {item.waived_reason}</P> : null}
                 <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
-                  {item.status !== "received" && item.status !== "waived" ? (
+                  {item.status === "missing" ? (
                     <Button title="Upload for this" kind="ghost" onPress={() => router.push(`/engagements/${id}/scan`)} />
                   ) : null}
                   {write && item.status !== "waived" ? <Button title="Waive" kind="ghost" onPress={() => setWaiving(item)} /> : null}

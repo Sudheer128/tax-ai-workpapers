@@ -125,6 +125,12 @@ export function Input(props: TextInputProps & { label?: string }) {
 
 const STATUS_COLORS: Record<string, "success" | "warning" | "danger" | "muted" | "accent"> = {
   ready: "success",
+  APPROVED: "success",
+  DRAFT: "accent",
+  prepared: "accent",
+  pending: "accent",
+  obsolete: "muted",
+  due_soon: "warning",
   approved: "success",
   resolved: "success",
   received: "success",

@@ -25,17 +25,19 @@ function MessageCard({ m, onChange }: { m: OutboxMessage; onChange: (m: OutboxMe
   const members = useMembers();
   const approve = useAction(async () => onChange(await api.platform.approveOutbox(m.id)));
   const send = useAction(async () => onChange(await api.platform.sendOutbox(m.id)));
+  const discard = useAction(async () => { await api.platform.discardOutbox(m.id); onChange({ ...m, status: "discarded" }); });
   return (
     <Card title={<span className="flex flex-wrap items-center gap-2">{m.subject ?? "(no subject)"} <StatusChip status={m.status} /> {m.drafted_by_ai && <AiDraft />}</span>}
       actions={<span className="text-xs text-slate-600"><Badge>{m.channel}</Badge> to {m.recipient} · {fmtDateTime(m.created_at)}</span>}>
       <p className="whitespace-pre-wrap text-sm text-slate-900">{m.body}</p>
       <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-sm">
-        {m.status === "draft" && can("write") && <Button variant="success" onClick={() => approve.run()} busy={approve.busy}>I’ve read it — approve</Button>}
+        {m.status === "draft" && can("write") && <><Button variant="success" onClick={() => approve.run()} busy={approve.busy}>I’ve read it — approve</Button><Button variant="ghost" onClick={() => discard.run()} busy={discard.busy}>Discard</Button></>}
         {m.status === "approved" && can("write") && <Button onClick={() => send.run()} busy={send.busy}>Send now</Button>}
         {m.approved_by && <span className="text-slate-700">Approved by {memberName(members.data, m.approved_by)}</span>}
         {m.sent_at && <span className="text-slate-700">Sent {fmtDateTime(m.sent_at)}</span>}
+        {m.last_error && <span className="text-red-800">Delivery error: {m.last_error}</span>}
       </div>
-      <ErrorBox error={approve.error ?? send.error} />
+      <ErrorBox error={approve.error ?? send.error ?? discard.error} />
     </Card>
   );
 }

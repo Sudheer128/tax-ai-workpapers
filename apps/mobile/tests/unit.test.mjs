@@ -1,20 +1,30 @@
 // Pure-logic unit tests. Run with: npm test  (Node >= 22.6 strips TypeScript types natively.)
+// The shared package's index re-exports without file extensions (fine for Metro/TS, not for Node's
+// type stripping), so the shared modules are imported by file here.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { formatPaise, groupIndian, isOverdue } from "../src/lib/money.ts";
+import { formatINR, groupIndian } from "@taxai/shared-ts/src/money.ts";
+import { ApiError } from "@taxai/shared-ts/src/client.ts";
+import { formatDate, isOverdue } from "../src/lib/format.ts";
 import { base64ToBytes } from "../src/lib/base64.ts";
 import { analysePixels, judge } from "../src/lib/qualityCore.ts";
-import { asList, ApiError } from "../src/api/client.ts";
+import { createRetryingFetch } from "../src/api/retryFetch.ts";
 import { onColor, themeFrom, DEFAULT_THEME } from "../src/theme/themeCore.ts";
 
-test("money: Indian grouping from integer paise", () => {
-  assert.equal(formatPaise(12345678), "₹1,23,456.78");
-  assert.equal(formatPaise(100), "₹1.00");
-  assert.equal(formatPaise(5), "₹0.05");
-  assert.equal(formatPaise(-1234567890), "-₹1,23,45,678.90");
-  assert.equal(formatPaise(null), "—");
+test("money (shared formatINR): Indian grouping from integer paise", () => {
+  assert.equal(formatINR(12345678), "₹1,23,456.78");
+  assert.equal(formatINR(100), "₹1.00");
+  assert.equal(formatINR(5), "₹0.05");
+  assert.equal(formatINR(-1234567890), "-₹1,23,45,678.90");
+  assert.equal(formatINR(null), "—");
   assert.equal(groupIndian("1000000000"), "1,00,00,00,000");
-  assert.equal(formatPaise(99999, { symbol: false }), "999.99");
+  assert.equal(formatINR(99999, { symbol: false }), "999.99");
+});
+
+test("dates: ISO date shown as d Mon yyyy", () => {
+  assert.equal(formatDate("2026-03-31"), "31 Mar 2026");
+  assert.equal(formatDate("2026-11-24T05:23:24.621198+00:00"), "24 Nov 2026");
+  assert.equal(formatDate(null), "—");
 });
 
 test("dates: overdue is strictly before today", () => {
@@ -90,19 +100,46 @@ test("AI-09 quality: blank page flagged low contrast", () => {
   assert.ok(r.issues.some((i) => i.code === "low_contrast"));
 });
 
-test("api: lists accept bare arrays or wrapped lists", () => {
-  assert.deepEqual(asList([1, 2]), [1, 2]);
-  assert.deepEqual(asList({ items: [3] }), [3]);
-  assert.deepEqual(asList({ suggestions: [4] }), [4]);
-  assert.deepEqual(asList(null), []);
+test("api: real error shapes (four-eyes 403, 409 export block, 422 list, mfa 401)", () => {
+  const fe = new ApiError(403, "four-eyes is enabled: the preparer cannot approve their own workpaper");
+  assert.match(fe.message, /four-eyes/);
+  assert.equal(fe.isForbidden, true);
+  // 409 body is {detail, reasons: [...]}: the client passes detail and the whole body.
+  const body = { detail: "export blocked", reasons: ["2 critical fields unresolved", "1 open exception"] };
+  const blocked = new ApiError(409, body.detail, body);
+  assert.equal(blocked.message, "export blocked");
+  assert.deepEqual(blocked.reasons, ["2 critical fields unresolved", "1 open exception"]);
+  assert.equal(new ApiError(422, [{ loc: ["body", "reason"], msg: "field required" }]).message, "reason: field required");
+  assert.equal(new ApiError(401, "mfa required").needsMfa, true);
+  assert.equal(new ApiError(401, "session expired").needsMfa, false);
 });
 
-test("api: error detail shapes (string, validation list, blocked reasons)", () => {
-  assert.equal(new ApiError(403, "self-approval blocked (four-eyes)").message, "self-approval blocked (four-eyes)");
-  assert.equal(new ApiError(422, [{ loc: ["body"], msg: "field required" }]).message, "field required");
-  const e = new ApiError(409, { reasons: ["2 critical fields unresolved", "1 open exception"] });
-  assert.deepEqual(e.reasons, ["2 critical fields unresolved", "1 open exception"]);
-  assert.match(e.message, /critical fields/);
+function fakeFetch(statuses) {
+  const calls = [];
+  const fn = async (url, init) => {
+    calls.push(init);
+    return new Response(null, { status: statuses[Math.min(calls.length - 1, statuses.length - 1)] });
+  };
+  return { fn, calls };
+}
+
+test("api: one retry of an authenticated 401 (login race), never for uploads or anonymous calls", async () => {
+  const a = fakeFetch([401, 200]);
+  const res = await createRetryingFetch(a.fn, 1)("/x", { headers: { Authorization: "Bearer t" } });
+  assert.equal(res.status, 200);
+  assert.equal(a.calls.length, 2);
+
+  const b = fakeFetch([401, 401]);
+  assert.equal((await createRetryingFetch(b.fn, 1)("/x", { headers: { Authorization: "Bearer t" } })).status, 401);
+  assert.equal(b.calls.length, 2);
+
+  const c = fakeFetch([401]);
+  await createRetryingFetch(c.fn, 1)("/x", { headers: { Authorization: "Bearer t" }, body: new FormData() });
+  assert.equal(c.calls.length, 1);
+
+  const d = fakeFetch([401]);
+  await createRetryingFetch(d.fn, 1)("/auth/login", { headers: { Accept: "application/json" } });
+  assert.equal(d.calls.length, 1);
 });
 
 test("F-056 theme: firm colour applied, invalid values ignored, readable text colour", () => {

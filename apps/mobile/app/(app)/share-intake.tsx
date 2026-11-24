@@ -9,7 +9,6 @@ import { useRouter } from "expo-router";
 import { useShareIntentContext } from "expo-share-intent";
 import { useAuth } from "../../src/auth/AuthContext";
 import { Badge, Button, Card, Empty, ErrorBox, H2, Loading, P, Screen } from "../../src/components/ui";
-import { LanguagePicker, useCaptureLanguage } from "../../src/components/LanguagePicker";
 import { UploadQueueView, useUploadQueue } from "../../src/components/UploadQueue";
 import { useQuery, useSensitiveScreen } from "../../src/lib/hooks";
 import { formatBytes } from "../../src/lib/money";
@@ -28,8 +27,7 @@ export default function ShareIntake() {
   const { shareIntent, hasShareIntent, resetShareIntent, error } = useShareIntentContext();
   const engagements = useQuery(() => api.engagements.list(), [api], { refetchOnFocus: false });
   const [engagementId, setEngagementId] = useState<string | null>(null);
-  const [lang, setLang] = useCaptureLanguage();
-  const queue = useUploadQueue(engagementId ?? "", "share", lang || undefined);
+  const queue = useUploadQueue(engagementId ?? "", "share");
   const [started, setStarted] = useState(false);
 
   // Snapshot the shared files so a reset does not clear the list mid-upload.
@@ -96,9 +94,6 @@ export default function ShareIntake() {
               onPress={() => setEngagementId(e.id)}
             />
           ))}
-          <Card>
-            <LanguagePicker value={lang} onChange={setLang} />
-          </Card>
           <Button title={`Upload ${accepted.length} file(s)`} disabled={!engagementId} onPress={upload} />
           <Button title="Discard" kind="ghost" onPress={discard} />
         </>

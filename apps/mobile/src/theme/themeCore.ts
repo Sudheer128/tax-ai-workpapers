@@ -3,7 +3,10 @@
  * sees its own theme because it is read from the caller's session; switching firm reloads it.
  * Values are validated (hex colours, https logo) so a theme can never inject arbitrary styles/URLs.
  */
-import type { FirmTheme } from "../api/types";
+import type { Branding } from "../api/types";
+
+/** `firm.theme` from GET /auth/me (a subset of the firm branding; often `{}`). */
+export type FirmTheme = Partial<Branding>;
 
 export interface Theme {
   primary: string;

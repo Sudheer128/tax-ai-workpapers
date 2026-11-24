@@ -11,7 +11,6 @@ import * as DocumentPicker from "expo-document-picker";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import * as Print from "expo-print";
 import { Badge, Button, Card, ErrorBox, H2, P, Screen } from "../../../../src/components/ui";
-import { LanguagePicker, useCaptureLanguage } from "../../../../src/components/LanguagePicker";
 import { UploadQueueView, useUploadQueue } from "../../../../src/components/UploadQueue";
 import { checkImageQuality, type QualityReport } from "../../../../src/lib/quality";
 import { safeDelete } from "../../../../src/lib/tempfiles";
@@ -38,8 +37,7 @@ export default function Scan() {
   useSensitiveScreen("scan");
   const { id } = useLocalSearchParams<{ id: string }>();
   const t = useTheme();
-  const [lang, setLang] = useCaptureLanguage();
-  const queue = useUploadQueue(id, "mobile", lang || undefined);
+  const queue = useUploadQueue(id, "mobile");
   const [pages, setPages] = useState<PageShot[]>([]);
   const [combine, setCombine] = useState(Platform.OS !== "web");
   const [busy, setBusy] = useState(false);
@@ -190,7 +188,6 @@ export default function Scan() {
   return (
     <Screen>
       <Card>
-        <LanguagePicker value={lang} onChange={setLang} />
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           {Platform.OS !== "web" ? <Button title="Capture page" onPress={capture} /> : null}
           <Button title="Choose photos" kind="secondary" onPress={pickPhotos} />

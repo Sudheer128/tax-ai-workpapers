@@ -1,9 +1,9 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { formatINR, type PublicBankRecResult } from "@taxai/shared-ts";
+import { formatINR, type PublicBankRecResult, type PublicRecRow } from "@taxai/shared-ts";
 import { PublicShell } from "@/components/public-shell";
-import { Button, ErrorBox, KeyValues, Stat, Table, td, fmtDate, humanize } from "@/components/ui";
+import { Badge, Button, ErrorBox, Stat, StatusChip, Table, td, fmtDate, humanize } from "@/components/ui";
 import { api } from "@/lib/api";
 import { track } from "@/lib/analytics";
 
@@ -17,14 +17,16 @@ export default function BankRecTool() {
   async function run(mode: "own" | "sample") {
     setBusy(mode); setErr(null); setRes(null);
     try {
-      const r = mode === "sample" ? await api.platform.publicBankRec("sample") : await api.platform.publicBankRec({ bank: bank ?? undefined, ledger: ledger ?? undefined });
+      const r = mode === "sample" ? await api.platform.publicBankRec("sample")
+        : await api.platform.publicBankRec({ bank: bank!, ledger: ledger!, bankName: bank!.name, ledgerName: ledger!.name });
       setRes(r);
-      track("tool_bankrec_run", { mode });
+      track("bank_rec_tool_used", { source: mode });
     } catch (e) { setErr(e); } finally { setBusy(null); }
   }
 
-  const s = res?.summary ?? {};
-  const cta = typeof res?.cta === "string" ? { text: res.cta, url: "/signup" } : res?.cta;
+  const s = res?.summary;
+  const cta = res?.cta;
+  const row = (r: PublicRecRow | null) => r ? `${fmtDate(r.date)} · ${r.description}${r.reference ? ` · ${r.reference}` : ""}` : "—";
 
   return (
     <PublicShell>
@@ -53,33 +55,39 @@ export default function BankRecTool() {
 
         <div className="mt-4"><ErrorBox error={err} title="Check failed" /></div>
 
-        {res && (
-          <div className="mt-8 space-y-6" aria-live="polite">
-            {res.synthetic && <p className="text-sm font-medium text-violet-800">Result based on synthetic sample data.</p>}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <Stat label="Matched" value={String(s.matched ?? res.matches?.length ?? 0)} tone="green" />
-              <Stat label="Exceptions" value={String(s.exceptions ?? res.exceptions?.length ?? 0)} tone={(s.exceptions ?? 0) ? "amber" : undefined} />
-              <Stat label="Difference" value={s.difference_paise !== undefined ? formatINR(s.difference_paise) : "—"} />
+        {res && s && (
+          <div className="mt-8 space-y-6" aria-live="polite" data-testid="bankrec-result">
+            {res.sample && <p className="text-sm font-medium text-violet-800">Result based on synthetic sample data.</p>}
+            <p className="text-xs text-slate-600">{res.disclaimer}</p>
+            <div className="grid gap-3 sm:grid-cols-4">
+              <Stat label="Matched" value={String(s.matched)} tone="green" hint={`${s.matched_exact} exact · ${s.matched_tolerance} within tolerance`} />
+              <Stat label="Discrepancies" value={String(s.discrepancies)} tone={s.discrepancies ? "amber" : undefined} />
+              <Stat label="Bank net" value={formatINR(s.bank_net_paise)} hint={`${s.bank_rows} rows`} />
+              <Stat label="Ledger net" value={formatINR(s.ledger_net_paise)} hint={`${s.ledger_rows} rows · difference ${formatINR(s.difference_paise)}`} />
             </div>
-            <details className="rounded-lg border border-slate-200 bg-white p-4"><summary className="cursor-pointer text-sm font-medium">All summary figures</summary><div className="mt-3"><KeyValues data={s} format={(k, v) => k.endsWith("_paise") && typeof v === "number" ? formatINR(v) : String(v ?? "—")} /></div></details>
-            {!!res.exceptions?.length && (
-              <section aria-labelledby="exc"><h2 id="exc" className="mb-2 text-lg font-semibold">Exceptions</h2>
-                <Table head={["Type", "Date", "Description", "Side", "Amount"]}>
-                  {res.exceptions.map((x, i) => <tr key={i}><td className={td}>{humanize(x.kind)}</td><td className={td}>{fmtDate(x.txn_date ?? null)}</td><td className={td}>{x.description ?? "—"}</td><td className={td}>{x.side ?? "—"}</td><td className={`${td} num text-right`}>{formatINR(x.amount_paise)}</td></tr>)}
+            <p className="text-xs text-slate-600">Rules: {res.rules.note} (engine {res.engine_version})</p>
+            {res.warnings.length > 0 && <ul className="list-disc pl-5 text-sm text-amber-900">{res.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>}
+            {Object.keys(s.discrepancies_by_kind).length > 0 && (
+              <div className="flex flex-wrap gap-2">{Object.entries(s.discrepancies_by_kind).map(([k, v]) => <Badge key={k} tone="amber">{humanize(k)}: {v.count} · {formatINR(v.amount_paise)}</Badge>)}</div>
+            )}
+            {res.discrepancies.length > 0 && (
+              <section aria-labelledby="exc"><h2 id="exc" className="mb-2 text-lg font-semibold">Discrepancies</h2>
+                <Table head={["Type", "Severity", "Bank row", "Ledger row", "Amount", "Why"]}>
+                  {res.discrepancies.map((x, i) => <tr key={i}><td className={td}>{humanize(x.kind)}</td><td className={td}><StatusChip status={x.severity} /></td><td className={td}>{x.bank_row ? <>line {x.bank_row.line}: {row(x.bank_row)}</> : "—"}</td><td className={td}>{x.ledger_row ? <>line {x.ledger_row.line}: {row(x.ledger_row)}</> : "—"}</td><td className={`${td} num text-right`}>{formatINR(x.amount_paise)}</td><td className={`${td} text-xs`}>{x.explanation}</td></tr>)}
                 </Table>
               </section>
             )}
-            {!!res.matches?.length && (
-              <details className="rounded-lg border border-slate-200 bg-white p-4"><summary className="cursor-pointer text-sm font-medium">Matched pairs ({res.matches.length})</summary>
-                <div className="mt-3"><Table head={["Bank", "Ledger", "Match", "Diff"]}>
-                  {res.matches.map((m, i) => <tr key={i}><td className={td}>{fmtDate(m.left.txn_date ?? null)} · {m.left.description} · {formatINR(m.left.amount_paise ?? null)}</td><td className={td}>{fmtDate(m.right.txn_date ?? null)} · {m.right.description} · {formatINR(m.right.amount_paise ?? null)}</td><td className={td}>{m.match_type}</td><td className={`${td} num`}>{formatINR(m.diff_paise ?? 0)}</td></tr>)}
+            {res.matches.length > 0 && (
+              <details className="rounded-lg border border-slate-200 bg-white p-4"><summary className="cursor-pointer text-sm font-medium">Matched pairs ({res.matches.length}{res.truncated ? "+, truncated" : ""})</summary>
+                <div className="mt-3"><Table head={["Bank", "Ledger", "Match", "Amount", "Diff"]}>
+                  {res.matches.map((m, i) => <tr key={i}><td className={td}>{row(m.bank_row)}</td><td className={td}>{row(m.ledger_row)}</td><td className={td}>{m.match_type}{m.date_diff_days ? ` (${m.date_diff_days} d)` : ""}</td><td className={`${td} num text-right`}>{formatINR(m.bank_row.amount_paise)}</td><td className={`${td} num text-right`}>{formatINR(m.diff_paise)}</td></tr>)}
                 </Table></div>
               </details>
             )}
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-5">
-              <h2 className="font-semibold text-slate-900">{cta?.text ?? "Get this as an evidenced workpaper"}</h2>
-              <p className="mt-1 text-sm text-slate-700">In the full product each exception links to the exact statement row and page, can be assigned and resolved with a recorded reason, and flows into an Excel workpaper.</p>
-              <div className="mt-3 flex flex-wrap gap-3"><Link className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-brand-ink" href={cta?.url && cta.url.startsWith("/") ? cta.url : "/signup"}>Create firm account</Link><Link className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" href="/#try">Run the 3-step trial</Link></div>
+              <h2 className="font-semibold text-slate-900">{cta?.headline ?? "Get this as an evidenced workpaper"}</h2>
+              <p className="mt-1 text-sm text-slate-700">{cta?.text} In the full product each exception links to the exact statement row and page, can be assigned and resolved with a recorded reason, and flows into an Excel workpaper.</p>
+              <div className="mt-3 flex flex-wrap gap-3"><Link className="rounded-md bg-brand px-4 py-2 text-sm font-medium text-brand-ink" href={cta?.signup_url.startsWith("/") ? cta.signup_url : "/signup"}>Create firm account</Link><Link className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium" href="/#try">Run the 3-step trial</Link></div>
             </div>
           </div>
         )}

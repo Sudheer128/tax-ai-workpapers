@@ -1,19 +1,21 @@
 /**
  * Session state for the mobile app (F-051 on mobile).
  *  - Bearer token only, stored in expo-secure-store; no cookies (credentials: "omit").
- *  - MFA: verify (TOTP) when enabled, or enrol (setup → enable) when the firm requires it.
+ *  - Login returns {token, mfa_passed, firm_id, mfa_required, mfa_enroll_required}: verify (TOTP)
+ *    when MFA is enabled, or enrol (setup → enable) when the firm requires it.
  *  - Biometric unlock (expo-local-authentication) gates a stored session at app start and after
  *    LOCK_AFTER_BACKGROUND_MS in the background.
  *  - Remote logout: any 401 (session revoked/expired on the server) clears the token and returns to
- *    login with a notice. "mfa required" 401s route to the MFA screen instead.
+ *    login with a notice. "mfa required" 401s (ApiError.needsMfa) route to the MFA screen instead.
  */
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Platform } from "react-native";
 import * as LocalAuthentication from "expo-local-authentication";
-import { API_BASE, LOCK_AFTER_BACKGROUND_MS } from "../config";
-import { createApi, createHttp, type Api } from "../api/client";
-import type { Me } from "../api/types";
-import { deleteSecret, getSecret, KEYS, setSecret } from "../lib/secure";
+import { can } from "@taxai/shared-ts";
+import { API_URL, LOCK_AFTER_BACKGROUND_MS } from "../config";
+import { createMobileApi, type Api, type ApiError } from "../api/client";
+import type { Me, MfaSetupOut } from "../api/types";
+import { deleteSecret, getSecret, KEYS, setSecret, tokenStore } from "../lib/secure";
 import { purgeTemp } from "../lib/tempfiles";
 
 export type AuthStatus = "loading" | "signedOut" | "locked" | "mfa" | "signedIn";
@@ -28,8 +30,9 @@ interface AuthState {
   api: Api;
   login(email: string, password: string): Promise<void>;
   verifyMfa(code: string): Promise<void>;
-  enrollStart(): Promise<{ secret: string; otpauth_uri: string }>;
+  enrollStart(): Promise<MfaSetupOut>;
   enrollFinish(code: string): Promise<void>;
+  /** Starts the anonymous demo (POST /demo/start) and returns its engagement id. */
   startDemo(): Promise<string>;
   unlock(): Promise<boolean>;
   setBiometric(enabled: boolean): Promise<string | null>;
@@ -47,7 +50,6 @@ export async function biometricAvailable(): Promise<boolean> {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const tokenRef = useRef<string | null>(null);
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [mfaMode, setMfaMode] = useState<MfaMode>("verify");
   const [me, setMe] = useState<Me | null>(null);
@@ -55,24 +57,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [biometricEnabled, setBiometricEnabled] = useState(false);
   const statusRef = useRef<AuthStatus>("loading");
   statusRef.current = status;
-  const unauthorizedRef = useRef<(detail: string) => void>(() => {});
+  const unauthorizedRef = useRef<(err: ApiError) => void>(() => {});
 
   const api = useMemo(
     () =>
-      createApi(
-        createHttp({
-          baseUrl: API_BASE,
-          getToken: () => tokenRef.current,
-          onUnauthorized: (d) => unauthorizedRef.current(d),
-        }),
-      ),
+      createMobileApi({
+        baseUrl: API_URL,
+        getToken: () => tokenStore.get(),
+        onUnauthorized: (e) => unauthorizedRef.current(e),
+      }),
     [],
   );
 
   const clearLocal = useCallback(async () => {
-    tokenRef.current = null;
     setMe(null);
-    await deleteSecret(KEYS.token);
+    await tokenStore.clear();
     purgeTemp();
   }, []);
 
@@ -82,9 +81,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStatus("signedIn");
   }, [api]);
 
-  unauthorizedRef.current = (detail: string) => {
-    if (!tokenRef.current) return;
-    if (detail === "mfa required") {
+  unauthorizedRef.current = (err: ApiError) => {
+    if (!tokenStore.peek()) return;
+    if (err.needsMfa) {
       setMfaMode("verify");
       setStatus("mfa");
       return;
@@ -100,18 +99,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       purgeTemp();
-      const [tok, bio] = await Promise.all([getSecret(KEYS.token), getSecret(KEYS.biometric)]);
+      const [tok, bio] = await Promise.all([tokenStore.get(), getSecret(KEYS.biometric)]);
       const bioOn = bio === "1";
       setBiometricEnabled(bioOn);
       if (!tok) return setStatus("signedOut");
-      tokenRef.current = tok;
       if (bioOn && (await biometricAvailable())) return setStatus("locked");
       try {
         await loadMe();
       } catch (e) {
         // 401s are handled by the unauthorized hook; anything else is a connectivity problem.
         if (statusRef.current === "loading") {
-          setNotice(`Could not reach the server at ${API_BASE}. ${e instanceof Error ? e.message : ""}`);
+          setNotice(`Could not reach the server at ${API_URL}. ${e instanceof Error ? e.message : ""}`);
           setStatus("signedOut");
         }
       }
@@ -145,9 +143,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     api,
     async login(email, password) {
       setNotice(null);
-      const r = await api.auth.login(email.trim(), password);
-      tokenRef.current = r.token;
-      await setSecret(KEYS.token, r.token);
+      const r = await api.auth.login({ email: email.trim(), password });
+      await tokenStore.set(r.token);
       if (r.mfa_required) {
         setMfaMode("verify");
         setStatus("mfa");
@@ -169,9 +166,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
     async startDemo() {
       setNotice(null);
-      const r = await api.demo.start();
-      tokenRef.current = r.token;
-      await setSecret(KEYS.token, r.token);
+      const r = await api.platform.demoStart();
+      await tokenStore.set(r.token);
       await loadMe();
       return r.engagement_id;
     },
@@ -208,7 +204,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     },
     async logout(msg) {
       try {
-        if (tokenRef.current) await api.auth.logout();
+        if (tokenStore.peek()) await api.auth.logout();
       } catch {
         /* already invalid server-side */
       }
@@ -232,13 +228,16 @@ export function useApi(): Api {
   return useAuth().api;
 }
 
-export const STAFF_ROLES = ["firm_admin", "preparer", "reviewer"] as const;
+/** Role checks mirror taxai.deps.ROLE_PERMS (via @taxai/shared-ts `can`). */
 export function isStaff(me: Me | null): boolean {
   return !!me && me.role !== "client";
 }
-export function canReview(me: Me | null): boolean {
-  return !!me && (me.role === "reviewer" || me.role === "firm_admin");
-}
 export function canWrite(me: Me | null): boolean {
-  return !!me && me.role !== "client";
+  return can(me?.role, "write");
+}
+export function canReview(me: Me | null): boolean {
+  return can(me?.role, "review");
+}
+export function canApprove(me: Me | null): boolean {
+  return can(me?.role, "approve");
 }

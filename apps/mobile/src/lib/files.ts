@@ -1,15 +1,18 @@
 /**
  * Authenticated binary access without leaving unencrypted copies on the device.
- *  - loadImageDataUri: page images for the evidence viewer are fetched with the bearer token and
- *    held in memory as a data URI (no disk cache; RN's Image cache is bypassed).
- *  - downloadAndShare: exports (xlsx / binder) must be a file to hand to the OS share sheet, so they
- *    go to the temp dir and are deleted as soon as the share sheet closes.
+ *  - loadImageDataUri: page images for the evidence viewer (`Evidence.image_url`, a server-relative
+ *    "/v1/..." URL) are fetched by the shared client with the bearer token and held in memory as a
+ *    data URI (no disk cache; RN's Image cache is bypassed).
+ *  - downloadAndShare: exports (xlsx / binder / demo workbook) must be a file to hand to the OS share
+ *    sheet, so they go to the temp dir and are deleted as soon as the share sheet closes.
  */
 import { Platform } from "react-native";
 import { File } from "expo-file-system";
 import * as Sharing from "expo-sharing";
-import type { Http } from "../api/client";
+import { ApiError, type Api } from "../api/client";
 import { safeDelete, tempFile } from "./tempfiles";
+
+export const XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 function blobToDataUri(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -20,34 +23,16 @@ function blobToDataUri(blob: Blob): Promise<string> {
   });
 }
 
-/** `pathOrUrl` may be an API path ("/documents/..") or an absolute URL returned by the API. */
-export function resolveApiUrl(http: Http, pathOrUrl: string): string {
-  if (/^https?:\/\//.test(pathOrUrl)) return pathOrUrl;
-  if (pathOrUrl.startsWith("/v1/")) return http.baseUrl.replace(/\/v1$/, "") + pathOrUrl;
-  return http.baseUrl + (pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`);
+/** `pathOrUrl`: an API path ("/documents/..."), a server-relative "/v1/..." URL or an absolute URL. */
+export async function loadImageDataUri(api: Api, pathOrUrl: string): Promise<string> {
+  const { blob } = await api.download(pathOrUrl);
+  return blobToDataUri(blob);
 }
 
-export async function loadImageDataUri(http: Http, pathOrUrl: string): Promise<string> {
-  const res = await fetch(resolveApiUrl(http, pathOrUrl), {
-    headers: { ...http.authHeaders(), "Cache-Control": "no-store" },
-    credentials: "omit",
-  });
-  if (res.status === 401) http.notifyUnauthorized("");
-  if (!res.ok) throw new Error(`Page image unavailable (${res.status})`);
-  return blobToDataUri(await res.blob());
-}
-
-export async function downloadAndShare(
-  http: Http,
-  path: string,
-  filename: string,
-  mimeType: string,
-): Promise<void> {
-  const url = resolveApiUrl(http, path);
+export async function downloadAndShare(api: Api, path: string, filename: string, mimeType: string): Promise<void> {
   if (Platform.OS === "web") {
-    const res = await fetch(url, { headers: http.authHeaders(), credentials: "omit" });
-    if (!res.ok) throw new Error(`Download failed (${res.status})`);
-    const href = URL.createObjectURL(await res.blob());
+    const { blob } = await api.download(path);
+    const href = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = href;
     a.download = filename;
@@ -58,7 +43,14 @@ export async function downloadAndShare(
   const dest = tempFile(filename);
   let downloaded: string | null = null;
   try {
-    downloaded = (await File.downloadFileAsync(url, dest, { headers: http.authHeaders() })).uri;
+    try {
+      downloaded = (await File.downloadFileAsync(api.url(path), dest, { headers: await api.authHeaders() })).uri;
+    } catch (e) {
+      // expo-file-system reports HTTP errors as a plain Error; fetch the status for a useful message.
+      const probe = await api.raw("GET", path, { headers: { Accept: "*/*" } }).then(() => null, (err: unknown) => err);
+      if (probe instanceof ApiError) throw probe;
+      throw e;
+    }
     if (!(await Sharing.isAvailableAsync())) throw new Error("Sharing is not available on this device");
     await Sharing.shareAsync(downloaded, { mimeType, dialogTitle: filename, UTI: utiFor(mimeType) });
   } finally {

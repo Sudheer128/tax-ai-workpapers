@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useAuth } from "../../../../src/auth/AuthContext";
 import { Badge, Card, Empty, ErrorBox, Loading, Money, P, Screen } from "../../../../src/components/ui";
 import { useQuery, useSensitiveScreen } from "../../../../src/lib/hooks";
-import { formatDate, isOverdue } from "../../../../src/lib/money";
+import { formatDate } from "../../../../src/lib/money";
 import { useTheme } from "../../../../src/theme/ThemeContext";
 
 const FILTERS = [
@@ -22,7 +22,7 @@ export default function Exceptions() {
   const t = useTheme();
   const router = useRouter();
   const [status, setStatus] = useState("open");
-  const q = useQuery(() => api.exceptions.list(id, status || undefined), [id, status]);
+  const q = useQuery(() => api.recon.exceptions(id, { status: status || undefined }), [id, status]);
 
   return (
     <Screen refreshing={q.loading} onRefresh={q.reload}>
@@ -51,23 +51,22 @@ export default function Exceptions() {
       {q.loading && !q.data ? <Loading /> : null}
       {q.data && !q.data.length ? <Empty text="No exceptions in this view." /> : null}
       {(q.data ?? []).map((x) => {
-        const overdue = x.status === "open" && isOverdue(x.due_date);
+        const overdue = x.status === "open" && x.overdue;
+        // One side may be missing (e.g. "missing in books"); describe the side that exists.
+        const txn = x.left_txn ?? x.right_txn;
         return (
           <Card key={x.id} onPress={() => router.push({ pathname: "/exceptions/[id]", params: { id: x.id } })}>
             <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
               <View style={{ flex: 1 }}>
                 <P>{x.kind.replace(/_/g, " ")}</P>
                 <P muted>
-                  {x.left_txn?.description ?? x.right_txn?.description ?? x.stable_key}
+                  {x.recon_kind.replace(/_/g, " ")}
+                  {txn ? ` · ${txn.description || formatDate(txn.txn_date)}` : ""}
                 </P>
                 {x.due_date ? <P muted>Due {formatDate(x.due_date)}</P> : null}
               </View>
               <View style={{ alignItems: "flex-end" }}>
-                <Money
-                  paise={x.amount_paise}
-                  refType={x.left_txn ? "transaction" : x.right_txn ? "transaction" : undefined}
-                  refId={x.left_txn?.id ?? x.right_txn?.id}
-                />
+                <Money paise={x.amount_paise} refType="transaction" refId={txn?.id} />
                 <View style={{ flexDirection: "row", marginTop: 4 }}>
                   <Badge label={x.severity} />
                   <Badge label={overdue ? "overdue" : x.status} />

@@ -8,7 +8,7 @@ import { useQuery } from "../../../src/lib/hooks";
 export default function MyTasks() {
   const { api } = useAuth();
   const [overdueOnly, setOverdueOnly] = useState(false);
-  const q = useQuery(() => api.tasks.mine(overdueOnly), [api, overdueOnly]);
+  const q = useQuery(() => api.platform.myTasks({ mine: true, overdue: overdueOnly || undefined }), [api, overdueOnly]);
   return (
     <Screen refreshing={q.loading} onRefresh={q.reload}>
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 }}>

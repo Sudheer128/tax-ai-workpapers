@@ -4,8 +4,8 @@
  */
 const raw = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8000";
 
+/** Server origin; the shared client appends "/v1". */
 export const API_URL = raw.replace(/\/+$/, "");
-export const API_BASE = `${API_URL}/v1`;
 
 /** Lock the app (biometric re-unlock) after it has been in the background this long. */
 export const LOCK_AFTER_BACKGROUND_MS = 60_000;

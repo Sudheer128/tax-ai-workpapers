@@ -5,11 +5,6 @@ import { canWrite, isStaff, useAuth } from "../../../../src/auth/AuthContext";
 import { Badge, Button, Card, Empty, ErrorBox, H1, H2, Loading, P, Screen } from "../../../../src/components/ui";
 import { useQuery, useSensitiveScreen } from "../../../../src/lib/hooks";
 import { formatBytes, formatDate } from "../../../../src/lib/money";
-import type { TaxDocument } from "../../../../src/api/types";
-
-function flagText(f: TaxDocument["quality_flags"][number]): string {
-  return typeof f === "string" ? f : f.message ?? f.code ?? "flag";
-}
 
 export default function EngagementDetail() {
   useSensitiveScreen("engagement");
@@ -20,7 +15,7 @@ export default function EngagementDetail() {
 
   const eng = useQuery(() => api.engagements.get(id), [id]);
   const docs = useQuery(() => api.documents.list(id), [id]);
-  const comp = useQuery(() => (staff ? api.engagements.completeness(id) : Promise.resolve(null)), [id, staff]);
+  const comp = useQuery(() => (staff ? api.workpapers.completeness(id) : Promise.resolve(null)), [id, staff]);
 
   const go = (p: string) => router.push(`/engagements/${id}/${p}` as Href);
   const reload = () => Promise.all([eng.reload(), docs.reload(), comp.reload()]);
@@ -40,11 +35,20 @@ export default function EngagementDetail() {
             <Badge label={e.tax_law === "ITA2025" ? "ITA 2025 (tax year)" : "ITA 1961"} tone="muted" />
           </View>
           {comp.data ? (
-            <P muted>
-              Completeness {Math.round(comp.data.score <= 1 ? comp.data.score * 100 : comp.data.score)}% · matched{" "}
-              {comp.data.components.matched} · unreviewed {comp.data.components.unreviewed} · missing {comp.data.components.missing}
-              {comp.data.components.critical_gaps.length ? ` · ${comp.data.components.critical_gaps.length} critical gap(s)` : ""}
-            </P>
+            <>
+              <P>
+                Completeness {comp.data.score}/100
+                {comp.data.capped ? ` (capped from ${comp.data.raw_score})` : ""}
+              </P>
+              <P muted>
+                {comp.data.components.missing.length} required document(s) missing · {comp.data.components.unreviewed} field(s) unreviewed
+              </P>
+              {comp.data.components.critical_gaps.map((g, i) => (
+                <P key={i} muted style={{ fontSize: 13 }}>
+                  • {g.detail}
+                </P>
+              ))}
+            </>
           ) : null}
         </Card>
       ) : null}
@@ -78,10 +82,10 @@ export default function EngagementDetail() {
             <View style={{ flex: 1 }}>
               <P>{d.generated_name || d.original_filename}</P>
               <P muted>
-                {(d.doc_type ?? "type pending").replace(/_/g, " ")} · {formatBytes(d.size_bytes)} · {d.source} · {formatDate(d.created_at)}
+                {(!d.doc_type || d.doc_type === "unknown" ? "type pending" : d.doc_type).replace(/_/g, " ")} · {formatBytes(d.size_bytes)} · {d.source} · {formatDate(d.created_at)}
               </P>
               {d.error ? <P style={{ color: "#B3261E" }}>{d.error}</P> : null}
-              {d.quality_flags.length ? <P muted>Quality: {d.quality_flags.map(flagText).join("; ")}</P> : null}
+              {d.quality_flags.length ? <P muted>Quality: {d.quality_flags.map((f) => f.replace(/_/g, " ")).join("; ")}</P> : null}
             </View>
             <Badge label={d.status} />
           </View>

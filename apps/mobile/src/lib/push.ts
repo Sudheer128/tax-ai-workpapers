@@ -1,4 +1,4 @@
-/** Register this device's Expo push token with POST /devices. */
+/** Register this device's Expo push token with POST /devices {expo_push_token, platform}. */
 import { Platform } from "react-native";
 import Constants from "expo-constants";
 import * as Device from "expo-device";
@@ -33,6 +33,6 @@ export async function registerForPush(api: Api): Promise<PushResult> {
     Constants.easConfig?.projectId;
   if (!projectId) return { ok: false, reason: "No EAS projectId configured (run `eas init`)." };
   const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-  await api.devices.register(token, Platform.OS);
+  await api.platform.registerDevice({ expo_push_token: token, platform: Platform.OS });
   return { ok: true, token };
 }
