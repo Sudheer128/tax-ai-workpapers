@@ -1,5 +1,5 @@
 /**
- * Small fetch-based client for API contract v1.
+ * Small fetch-based client for the TaxAI API (v1). Paths and payloads follow docs/openapi.json.
  *  - Web: `auth: "cookie"` (session cookie `taxai_session`, `credentials: "include"`).
  *  - Mobile / API: `auth: "bearer"` with `getToken()` (e.g. expo-secure-store).
  * In cookie mode a token returned by `getToken()` is still sent as a bearer header; the web app uses this
@@ -19,17 +19,36 @@ export interface ApiClientOptions {
   fetchImpl?: typeof fetch;
 }
 
-/** Normalised API error. `reasons` is filled for 409 export-blocked responses (and any list-shaped detail). */
+function itemText(d: unknown): string {
+  if (typeof d === "string") return d;
+  if (d && typeof d === "object") {
+    const o = d as Record<string, unknown>;
+    if (typeof o.msg === "string") {
+      const loc = Array.isArray(o.loc) ? o.loc.filter((x) => x !== "body").join(".") : "";
+      return loc ? `${loc}: ${o.msg}` : o.msg;
+    }
+    if (typeof o.message === "string") return typeof o.path === "string" ? `${o.path}: ${o.message}` : o.message;
+  }
+  return JSON.stringify(d);
+}
+
+/**
+ * Normalised API error. `detail` is FastAPI's `detail`; `body` is the whole JSON body.
+ * `reasons` lists blocking reasons (409 export gate: `{detail, reasons: [...]}`), validation errors
+ * (`{detail, validation: {errors}}`) or a 422 validation list.
+ */
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: unknown;
+  readonly body: unknown;
   readonly reasons: string[];
-  constructor(status: number, detail: unknown) {
+  constructor(status: number, detail: unknown, body?: unknown) {
     super(ApiError.messageOf(status, detail));
     this.name = "ApiError";
     this.status = status;
     this.detail = detail;
-    this.reasons = ApiError.reasonsOf(detail);
+    this.body = body ?? detail;
+    this.reasons = ApiError.reasonsOf(detail, body);
   }
   get isAuth() { return this.status === 401; }
   /** 401 whose detail says the session still needs MFA ("mfa required"). */
@@ -39,22 +58,23 @@ export class ApiError extends Error {
   get isConflict() { return this.status === 409; }
 
   static messageOf(status: number, detail: unknown): string {
-    if (typeof detail === "string") return detail;
-    if (Array.isArray(detail)) {
-      return detail.map((d) => (typeof d === "string" ? d : d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : JSON.stringify(d))).join("; ");
-    }
+    if (typeof detail === "string" && detail) return detail;
+    if (Array.isArray(detail)) return detail.map(itemText).join("; ");
     if (detail && typeof detail === "object") {
       const o = detail as Record<string, unknown>;
       if (typeof o.message === "string") return o.message;
-      if (Array.isArray(o.reasons)) return o.reasons.map(String).join("; ");
+      if (typeof o.detail === "string") return o.detail;
     }
     return `Request failed (${status})`;
   }
-  static reasonsOf(detail: unknown): string[] {
-    if (Array.isArray(detail)) return detail.map((d) => (typeof d === "string" ? d : d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : JSON.stringify(d)));
-    if (detail && typeof detail === "object") {
-      const r = (detail as Record<string, unknown>).reasons ?? (detail as Record<string, unknown>).blocked_reasons;
-      if (Array.isArray(r)) return r.map((x) => (typeof x === "string" ? x : x && typeof x === "object" && "message" in x ? String((x as { message: unknown }).message) : JSON.stringify(x)));
+  static reasonsOf(detail: unknown, body?: unknown): string[] {
+    const b = body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+    if (b && Array.isArray(b.reasons)) return b.reasons.map(itemText);
+    const v = b?.validation as { errors?: unknown[] } | undefined;
+    if (v && Array.isArray(v.errors)) return v.errors.map(itemText);
+    if (Array.isArray(detail)) return detail.map(itemText);
+    if (detail && typeof detail === "object" && Array.isArray((detail as Record<string, unknown>).reasons)) {
+      return ((detail as Record<string, unknown>).reasons as unknown[]).map(itemText);
     }
     return [];
   }
@@ -84,6 +104,11 @@ function filenameFrom(cd: string | null): string | null {
   return m ? m[1] : null;
 }
 
+function errorFrom(status: number, parsed: unknown): ApiError {
+  const b = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  return new ApiError(status, b && "detail" in b ? b.detail : parsed, parsed);
+}
+
 export function createApiClient(opts: ApiClientOptions) {
   const base = opts.baseUrl.replace(/\/+$/, "");
   const root = `${base}/v1`;
@@ -104,14 +129,9 @@ export function createApiClient(opts: ApiClientOptions) {
   }
 
   async function fail(res: Response): Promise<never> {
-    let detail: unknown = null;
-    try {
-      const body = (await res.json()) as M.ApiErrorBody;
-      detail = body?.detail ?? body;
-    } catch {
-      detail = res.statusText || null;
-    }
-    const err = new ApiError(res.status, detail);
+    let parsed: unknown = res.statusText || null;
+    try { parsed = await res.json(); } catch { /* not JSON */ }
+    const err = errorFrom(res.status, parsed);
     opts.onError?.(err);
     throw err;
   }
@@ -159,26 +179,21 @@ export function createApiClient(opts: ApiClientOptions) {
   const del = <T>(p: string) => req<T>("DELETE", p);
   const id = encodeURIComponent;
 
-  /** Upload one file with progress (XHR when available so progress events work in browsers and React Native). */
-  async function uploadOne(engagementId: string, file: UploadFile, name: string, o: UploadOptions = {}): Promise<M.UploadOut> {
-    const form = new FormData();
-    form.append("files", file as Blob, name);
-    form.append("source", o.source ?? "upload");
-    if (o.entityId) form.append("entity_id", o.entityId);
-    const target = url(`/engagements/${id(engagementId)}/documents`);
-    if (typeof XMLHttpRequest === "undefined") return req<M.UploadOut>("POST", `/engagements/${id(engagementId)}/documents`, { form, signal: o.signal });
+  /** POST a multipart form with progress (XHR when available so progress events work in browsers and React Native). */
+  async function postForm<T>(path: string, form: FormData, o: { onProgress?: (f: number) => void; signal?: AbortSignal } = {}): Promise<T> {
+    if (typeof XMLHttpRequest === "undefined") return req<T>("POST", path, { form, signal: o.signal });
     const h = await headers();
-    return new Promise<M.UploadOut>((resolve, reject) => {
+    return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", target);
+      xhr.open("POST", url(path));
       xhr.withCredentials = opts.auth === "cookie";
       for (const [k, v] of Object.entries(h)) xhr.setRequestHeader(k, v);
       xhr.upload.onprogress = (e) => { if (e.lengthComputable) o.onProgress?.(e.loaded / e.total); };
       xhr.onload = () => {
         let parsed: unknown = null;
         try { parsed = JSON.parse(xhr.responseText); } catch { parsed = xhr.responseText; }
-        if (xhr.status >= 200 && xhr.status < 300) { o.onProgress?.(1); resolve(parsed as M.UploadOut); return; }
-        const err = new ApiError(xhr.status, (parsed as M.ApiErrorBody)?.detail ?? parsed);
+        if (xhr.status >= 200 && xhr.status < 300) { o.onProgress?.(1); resolve(parsed as T); return; }
+        const err = errorFrom(xhr.status, parsed);
         opts.onError?.(err);
         reject(err);
       };
@@ -189,8 +204,17 @@ export function createApiClient(opts: ApiClientOptions) {
     });
   }
 
+  /** Upload one file to an engagement (multipart field `files`; `source` and `entity_id` are form fields). */
+  function uploadOne(engagementId: string, file: UploadFile, name: string, o: UploadOptions = {}): Promise<M.UploadOut> {
+    const form = new FormData();
+    form.append("files", file as Blob, name);
+    form.append("source", o.source ?? "upload");
+    if (o.entityId) form.append("entity_id", o.entityId);
+    return postForm<M.UploadOut>(`/engagements/${id(engagementId)}/documents`, form, o);
+  }
+
   return {
-    url, req, raw, download, get, post, patch, put, del,
+    url, req, raw, download, get, post, patch, put, del, postForm,
 
     auth: {
       signup: (b: M.SignupIn) => post<M.SignupOut>("/auth/signup", b),
@@ -210,6 +234,8 @@ export function createApiClient(opts: ApiClientOptions) {
       create: (b: M.ClientIn) => post<M.Client>("/clients", b),
       entities: (clientId: string) => get<M.Entity[]>(`/clients/${id(clientId)}/entities`),
       createEntity: (clientId: string, b: M.EntityIn) => post<{ id: string }>(`/clients/${id(clientId)}/entities`, b),
+      /** DPDP erasure: requires the exact client name as confirmation. */
+      erase: (clientId: string, b: { confirm_client_name: string; reason: string }) => post<Record<string, unknown>>(`/privacy/clients/${id(clientId)}/erase`, b),
     },
 
     engagements: {
@@ -222,10 +248,13 @@ export function createApiClient(opts: ApiClientOptions) {
       members: () => get<M.Member[]>("/firm/members"),
       updateSettings: (b: M.SettingsPatch) => patch<M.FirmSettings>("/firm/settings", b),
       flags: () => get<M.FeatureFlags>("/firm/flags"),
-      setFlag: (key: string, enabled: boolean) => put<Record<string, boolean>>(`/firm/flags/${id(key)}`, undefined, { enabled }),
+      setFlag: (key: string, enabled: boolean) => put<M.FeatureFlags>(`/firm/flags/${id(key)}`, undefined, { enabled }),
       audit: (q: { entity_type?: string; entity_id?: string; limit?: number } = {}) => get<M.AuditEvent[]>("/audit", q),
       branding: () => get<M.Branding>("/firm/branding"),
-      setBranding: (b: Partial<M.Branding>) => put<M.Branding>("/firm/branding", b),
+      setBranding: (b: M.BrandingIn) => put<M.Branding>("/firm/branding", b),
+      verifyDomain: () => post<M.DomainVerifyOut>("/firm/branding/domain/verify"),
+      publicBranding: (domain: string) => get<Pick<M.Branding, "display_name" | "logo_url" | "primary_color" | "accent_color">>("/public/branding", { domain }),
+      retention: () => get<M.RetentionPolicy>("/retention/policy"),
     },
 
     documents: {
@@ -236,11 +265,13 @@ export function createApiClient(opts: ApiClientOptions) {
       pages: (did: string) => get<M.PageInfo[]>(`/documents/${id(did)}/pages`),
       page: (did: string, n: number) => get<M.PageDetail>(`/documents/${id(did)}/pages/${n}`),
       pageImageUrl: (did: string, n: number) => url(`/documents/${id(did)}/pages/${n}/image`),
+      pageImage: (did: string, n: number) => download(`/documents/${id(did)}/pages/${n}/image`),
       retry: (did: string) => post<M.Document>(`/documents/${id(did)}/retry`),
       update: (did: string, b: M.DocPatch) => patch<M.Document>(`/documents/${id(did)}`, b),
       resolveDuplicate: (did: string, action: M.DuplicateAction) => post<M.Document>(`/documents/${id(did)}/resolve-duplicate`, { action }),
       fields: (did: string) => get<M.ExtractedField[]>(`/documents/${id(did)}/fields`),
-      anomalies: (did: string) => get<M.Anomaly[]>(`/documents/${id(did)}/anomalies`),
+      anomalies: (did: string) => get<M.AnomalyReport>(`/documents/${id(did)}/anomalies`),
+      insight: (did: string) => get<M.DocInsight>(`/documents/${id(did)}/insight`),
       summary: (eid: string) => get<M.DocumentSummary>(`/engagements/${id(eid)}/document-summary`),
     },
 
@@ -248,32 +279,36 @@ export function createApiClient(opts: ApiClientOptions) {
       queue: (eid: string) => get<M.ReviewQueueItem[]>(`/engagements/${id(eid)}/review-queue`),
       updateField: (fid: string, b: M.FieldPatch) => patch<M.ExtractedField>(`/fields/${id(fid)}`, b),
       evidence: (refType: M.EvidenceRefType, refId: string) => get<M.Evidence>(`/evidence/${refType}/${id(refId)}`),
-      evalsLatest: () => get<M.EvalResult>("/evals/latest"),
-      evalsRun: () => post<M.EvalResult>("/evals/run"),
+      evalsLatest: (pack?: string) => get<M.EvalRun>("/evals/latest", { pack }),
+      evalsRun: (pack = "builtin") => post<M.EvalRun>("/evals/run", { pack }),
     },
 
     recon: {
-      transactions: (eid: string, sourceKind?: M.SourceKind) => get<M.Transaction[]>(`/engagements/${id(eid)}/transactions`, { source_kind: sourceKind }),
+      transactions: (eid: string, q: { source_kind?: M.SourceKind; include_superseded?: boolean; limit?: number; offset?: number } = {}) =>
+        get<M.Transaction[]>(`/engagements/${id(eid)}/transactions`, q),
       updateTransaction: (tid: string, b: M.TransactionPatch) => patch<M.Transaction>(`/transactions/${id(tid)}`, b),
       run: (eid: string, kind: M.ReconKind) => post<M.ReconRun>(`/engagements/${id(eid)}/reconciliations`, { kind }),
-      runs: (eid: string) => get<M.ReconRun[]>(`/engagements/${id(eid)}/reconciliations`),
+      runs: (eid: string, kind?: M.ReconKind) => get<M.ReconRun[]>(`/engagements/${id(eid)}/reconciliations`, { kind }),
       getRun: (rid: string) => get<M.ReconRun>(`/reconciliations/${id(rid)}`),
       matches: (rid: string) => get<M.Match[]>(`/reconciliations/${id(rid)}/matches`),
-      exceptions: (eid: string, q: { status?: string; kind?: string } = {}) => get<M.ReconException[]>(`/engagements/${id(eid)}/exceptions`, q),
+      exceptions: (eid: string, q: { status?: string; kind?: string; recon_kind?: string; severity?: string; assignee_id?: string; overdue?: boolean; include_obsolete?: boolean } = {}) =>
+        get<M.ReconException[]>(`/engagements/${id(eid)}/exceptions`, q),
       getException: (xid: string) => get<M.ReconException>(`/exceptions/${id(xid)}`),
       resolve: (xid: string, b: M.ResolveIn) => post<M.ReconException>(`/exceptions/${id(xid)}/resolve`, b),
       waive: (xid: string, reason: string) => post<M.ReconException>(`/exceptions/${id(xid)}/waive`, { reason }),
-      reopen: (xid: string) => post<M.ReconException>(`/exceptions/${id(xid)}/reopen`),
+      reopen: (xid: string) => post<M.ReconException>(`/exceptions/${id(xid)}/reopen`, {}),
       updateException: (xid: string, b: M.ExceptionPatch) => patch<M.ReconException>(`/exceptions/${id(xid)}`, b),
-      explain: (xid: string) => post<M.AIExplanation | { ai_explanation: M.AIExplanation }>(`/exceptions/${id(xid)}/explain`),
+      dispositions: () => get<M.Disposition[]>("/exception-dispositions"),
+      explain: (xid: string) => post<M.AIExplanation>(`/exceptions/${id(xid)}/explain`),
+      approveExplanation: (xid: string) => post<M.AIExplanation>(`/exceptions/${id(xid)}/explanation/approve`),
       rulePacks: () => get<M.RulePack[]>("/rule-packs"),
-      rulePack: (code: string) => get<M.RulePack>(`/rule-packs/${id(code)}`),
+      rulePack: (code: string, version?: string) => get<M.RulePack>(`/rule-packs/${id(code)}`, { version }),
     },
 
     workpapers: {
       templates: () => get<M.Template[]>("/templates"),
-      template: (code: string) => get<M.Template>(`/templates/${id(code)}`),
-      generate: (eid: string, templateCode: string) => post<M.Workpaper>(`/engagements/${id(eid)}/workpapers`, { template_code: templateCode }),
+      template: (code: string, version?: string) => get<M.Template>(`/templates/${id(code)}`, { version }),
+      generate: (eid: string, templateCode: string, version?: string) => post<M.Workpaper>(`/engagements/${id(eid)}/workpapers`, { template_code: templateCode, version }),
       list: (eid: string) => get<M.Workpaper[]>(`/engagements/${id(eid)}/workpapers`),
       get: (wid: string) => get<M.Workpaper>(`/workpapers/${id(wid)}`),
       xlsx: (wid: string) => download(`/workpapers/${id(wid)}/xlsx`),
@@ -284,99 +319,160 @@ export function createApiClient(opts: ApiClientOptions) {
       reject: (wid: string, reason: string) => post<M.Workpaper>(`/workpapers/${id(wid)}/reject`, { reason }),
       reproduce: (wid: string) => post<M.ReproduceOut>(`/workpapers/${id(wid)}/reproduce`),
       completeness: (eid: string) => get<M.Completeness>(`/engagements/${id(eid)}/completeness`),
-      rollForward: (eid: string, fromEngagementId: string) => post<unknown>(`/engagements/${id(eid)}/roll-forward`, { from_engagement_id: fromEngagementId }),
       schedule: (eid: string, code: string) => get<M.Schedule>(`/engagements/${id(eid)}/schedules/${id(code)}`),
-      consolidation: (eid: string) => post<Record<string, unknown>>(`/engagements/${id(eid)}/consolidation`),
-      compose: (description: string) => post<M.ComposeOut>("/templates/compose", { description }),
+      rollForward: (eid: string, fromEngagementId: string) => post<M.RollForwardOut>(`/engagements/${id(eid)}/roll-forward`, { from_engagement_id: fromEngagementId }),
+      rollForwardState: (eid: string) => get<M.RollForwardState>(`/engagements/${id(eid)}/roll-forward`),
+      verifyRollItem: (itemId: string) => post<M.RollForwardItem>(`/roll-forward/${id(itemId)}/verify`),
+      notes: (eid: string) => get<M.WorkpaperNote[]>(`/engagements/${id(eid)}/workpaper-notes`),
+      addNote: (eid: string, b: { title: string; body: string }) => post<M.WorkpaperNote>(`/engagements/${id(eid)}/workpaper-notes`, b),
+      verifyNote: (noteId: string) => post<M.WorkpaperNote>(`/workpaper-notes/${id(noteId)}/verify`),
+      /** Builds a consolidation workpaper across the client's entities. */
+      consolidation: (eid: string, b: M.ConsolidationIn = {}) => post<M.Workpaper>(`/engagements/${id(eid)}/consolidation`, b),
+      compose: (description: string, engagementId?: string) => post<M.ComposeOut>("/templates/compose", { description, engagement_id: engagementId }),
       marketplace: () => get<M.MarketplaceTemplate[]>("/marketplace/templates"),
-      submitToMarketplace: (b: Record<string, unknown>) => post<M.MarketplaceTemplate>("/marketplace/templates", b),
-      reviewMarketplace: (tid: string, decision: "approve" | "reject") => post<M.MarketplaceTemplate>(`/marketplace/templates/${id(tid)}/review`, { decision }),
+      submitToMarketplace: (b: M.MarketplaceSubmitIn) => post<M.MarketplaceTemplate>("/marketplace/templates", b),
+      reviewMarketplace: (tid: string, decision: "approve" | "reject", notes?: string) => post<M.MarketplaceTemplate>(`/marketplace/templates/${id(tid)}/review`, { decision, notes }),
     },
 
     ai: {
       ask: (eid: string, question: string) => post<M.AskOut>(`/engagements/${id(eid)}/ask`, { question }),
       evidenceSuggestions: (eid: string) => get<M.EvidenceSuggestion[]>(`/engagements/${id(eid)}/evidence-suggestions`),
       reviewMemo: (eid: string) => post<M.ReviewMemo>(`/engagements/${id(eid)}/review-memo`),
+      reviewMemos: (eid: string) => get<M.ReviewMemo[]>(`/engagements/${id(eid)}/review-memos`),
       checklistAdvice: (eid: string) => get<M.ChecklistAdvice>(`/engagements/${id(eid)}/checklist-advice`),
-      outreachDraft: (eid: string) => post<M.OutboxMessage>(`/engagements/${id(eid)}/outreach-draft`),
-      codingSuggestions: (eid: string) => post<M.CodingSuggestion[] | { suggestions: M.CodingSuggestion[] }>(`/engagements/${id(eid)}/coding-suggestions`),
-      applyCoding: (b: M.CodingApplyIn) => post<unknown>("/coding-suggestions/apply", b),
+      outreachDraft: (eid: string, b: M.OutreachIn = {}) => post<M.OutreachOut>(`/engagements/${id(eid)}/outreach-draft`, b),
+      codingSuggestions: (eid: string, txnIds?: string[]) => post<M.CodingSuggestion[]>(`/engagements/${id(eid)}/coding-suggestions`, txnIds ? { txn_ids: txnIds } : {}),
+      listCodingSuggestions: (eid: string, status?: string) => get<M.CodingSuggestion[]>(`/engagements/${id(eid)}/coding-suggestions`, { status }),
+      applyCoding: (b: M.CodingApplyIn) => post<M.CodingApplyOut>("/coding-suggestions/apply", b),
       research: (question: string, taxYear?: string) => post<M.ResearchOut>("/research/ask", { question, tax_year: taxYear || undefined }),
-      researchSources: () => get<M.ResearchSource[]>("/research/sources"),
-      scenarios: (eid: string, assumptions: Record<string, unknown>) => post<M.ScenarioOut>(`/engagements/${id(eid)}/scenarios`, { assumptions }),
-      routes: () => get<M.AIRoute[]>("/ai/routes"),
-      setRoutes: (routes: M.AIRoute[]) => put<M.AIRoute[]>("/ai/routes", routes),
-      usage: () => get<M.AIUsage>("/ai/usage"),
+      researchSources: (taxYear?: string) => get<M.ResearchSource[]>("/research/sources", { tax_year: taxYear }),
+      scenarios: (eid: string, assumptions: M.ScenarioAssumptions) => post<M.ScenarioOut>(`/engagements/${id(eid)}/scenarios`, { assumptions }),
+      taxRates: () => get<M.TaxRates>("/taxcalc/rates"),
+      settings: () => get<M.AISettings>("/ai/settings"),
+      updateSettings: (b: M.AISettingsIn) => put<M.AISettings>("/ai/settings", b),
+      routes: () => get<M.AIRoutes>("/ai/routes"),
+      setRoutes: (b: M.AIRoutesIn) => put<M.AIRoutes>("/ai/routes", b),
+      usage: (days?: number) => get<M.AIUsage>("/ai/usage", { days }),
     },
 
     platform: {
       checklist: (eid: string) => get<M.ChecklistItem[]>(`/engagements/${id(eid)}/checklist`),
-      addChecklistItem: (eid: string, b: { code: string; label: string; required?: boolean }) => post<M.ChecklistItem>(`/engagements/${id(eid)}/checklist`, b),
-      updateChecklistItem: (cid: string, b: { status: M.ChecklistStatus; waived_reason?: string }) => patch<M.ChecklistItem>(`/checklist/${id(cid)}`, b),
-      tasks: (eid: string) => get<M.Task[]>(`/engagements/${id(eid)}/tasks`),
+      checklistSummary: (eid: string) => get<M.ChecklistSummary>(`/engagements/${id(eid)}/checklist/summary`),
+      seedChecklist: (eid: string) => post<M.ChecklistItem[]>(`/engagements/${id(eid)}/checklist/seed`),
+      addChecklistItem: (eid: string, b: M.ChecklistItemIn) => post<M.ChecklistItem>(`/engagements/${id(eid)}/checklist`, b),
+      updateChecklistItem: (cid: string, b: M.ChecklistItemPatch) => patch<M.ChecklistItem>(`/checklist/${id(cid)}`, b),
+      tasks: (eid: string, q: { mine?: boolean; overdue?: boolean; status?: string } = {}) => get<M.Task[]>(`/engagements/${id(eid)}/tasks`, q),
       createTask: (eid: string, b: M.TaskIn) => post<M.Task>(`/engagements/${id(eid)}/tasks`, b),
-      updateTask: (tid: string, b: Partial<M.TaskIn> & { status?: string }) => patch<M.Task>(`/tasks/${id(tid)}`, b),
-      myTasks: (q: { mine?: boolean; overdue?: boolean } = {}) => get<M.Task[]>("/tasks", q),
-      comments: (refType: string, refId: string) => get<M.Comment[]>("/comments", { ref_type: refType, ref_id: refId }),
+      updateTask: (tid: string, b: M.TaskPatch) => patch<M.Task>(`/tasks/${id(tid)}`, b),
+      myTasks: (q: { mine?: boolean; overdue?: boolean; status?: string; engagement_id?: string } = {}) => get<M.Task[]>("/tasks", q),
+      overdue: (mine?: boolean) => get<M.OverdueOut>("/tasks/overdue", { mine }),
+      comments: (q: { ref_type?: string; ref_id?: string; engagement_id?: string; document_id?: string; page_no?: number }) => get<M.Comment[]>("/comments", q),
       addComment: (b: M.CommentIn) => post<M.Comment>("/comments", b),
-      portalRequests: () => get<M.PortalRequest[]>("/portal/requests"),
-      createPortalRequest: (b: { engagement_id: string; title: string; checklist_item_ids: string[] }) => post<M.PortalRequest>("/portal/requests", b),
-      portalUpload: (rid: string, files: { file: UploadFile; name: string }[]) => {
+      notifications: (unread?: boolean) => get<M.Notification[]>("/notifications", { unread }),
+      markNotificationRead: (nid: string) => post<{ ok: true }>(`/notifications/${id(nid)}/read`),
+      portalRequests: (q: { engagement_id?: string; status?: string } = {}) => get<M.PortalRequest[]>("/portal/requests", q),
+      portalRequest: (rid: string) => get<M.PortalRequest>(`/portal/requests/${id(rid)}`),
+      createPortalRequest: (b: M.PortalRequestIn) => post<M.PortalRequest>("/portal/requests", b),
+      closePortalRequest: (rid: string) => post<M.PortalRequest>(`/portal/requests/${id(rid)}/close`),
+      portalUpload: (rid: string, files: { file: UploadFile; name: string }[], checklistItemId?: string, o: { onProgress?: (f: number) => void } = {}) => {
         const form = new FormData();
         for (const f of files) form.append("files", f.file as Blob, f.name);
-        return req<M.UploadOut>("POST", `/portal/requests/${id(rid)}/upload`, { form });
+        if (checklistItemId) form.append("checklist_item_id", checklistItemId);
+        return postForm<M.PortalUploadOut>(`/portal/requests/${id(rid)}/upload`, form, o);
       },
-      outbox: () => get<M.OutboxMessage[]>("/outbox"),
-      createOutbox: (b: Partial<M.OutboxMessage>) => post<M.OutboxMessage>("/outbox", b),
+      portalDocuments: () => get<M.PortalDocument[]>("/portal/documents"),
+      outbox: (q: { status?: string; engagement_id?: string } = {}) => get<M.OutboxMessage[]>("/outbox", q),
+      createOutbox: (b: M.OutboxIn) => post<M.OutboxMessage>("/outbox", b),
+      updateOutbox: (oid: string, b: M.OutboxPatch) => patch<M.OutboxMessage>(`/outbox/${id(oid)}`, b),
+      discardOutbox: (oid: string) => del<unknown>(`/outbox/${id(oid)}`),
       approveOutbox: (oid: string) => post<M.OutboxMessage>(`/outbox/${id(oid)}/approve`),
       sendOutbox: (oid: string) => post<M.OutboxMessage>(`/outbox/${id(oid)}/send`),
-      createShareLink: (engagementId: string, expiresHours: number) => post<M.ShareLinkOut>("/share-links", { engagement_id: engagementId, expires_hours: expiresHours }),
+      shareLinks: (engagementId?: string) => get<M.ShareLink[]>("/share-links", { engagement_id: engagementId }),
+      createShareLink: (b: M.ShareLinkIn) => post<M.ShareLink>("/share-links", b),
       revokeShareLink: (sid: string) => del<unknown>(`/share-links/${id(sid)}`),
       publicShare: (token: string) => get<M.PublicShare>(`/public/share/${id(token)}`),
-      billingUsage: () => get<M.BillingUsage>("/billing/usage"),
+      billingPlans: () => get<M.BillingPlans>("/billing/plans"),
       billingPlan: () => get<M.BillingPlan>("/billing/plan"),
-      checkout: (b: Record<string, unknown> = {}) => post<{ url?: string; [k: string]: unknown }>("/billing/checkout", b),
-      demoStart: () => post<M.DemoStartOut>("/demo/start"),
+      billingUsage: (month?: string) => get<M.BillingUsage>("/billing/usage", { month }),
+      billingEvents: (month?: string, limit?: number) => get<M.UsageEvent[]>("/billing/usage/events", { month, limit }),
+      checkout: (b: M.CheckoutIn) => post<M.CheckoutOut>("/billing/checkout", b),
+      demoStart: (b: M.DemoStartIn = {}) => post<M.DemoStartOut>("/demo/start", b),
       demoRunSample: (eid: string) => post<M.DemoRunOut>(`/demo/${id(eid)}/run-sample`),
+      demoState: (eid: string) => get<M.DemoState>(`/demo/${id(eid)}`),
+      demoDownload: (eid: string) => download(`/demo/${id(eid)}/download`),
       sampleWorkbook: () => download("/public/sample-workbook"),
-      publicChecklist: (type: string, fy: string) => get<M.PublicChecklist>("/public/tools/checklist", { type, fy }),
-      publicBankRec: (files: { bank?: Blob; ledger?: Blob } | "sample") => {
-        if (files === "sample") return req<M.PublicBankRecResult>("POST", "/public/tools/bank-reconciliation", { query: { sample: true }, form: new FormData() });
+      publicChecklist: (type: string, fy: string, clientType?: string) => get<M.PublicChecklist>("/public/tools/checklist", { type, fy, client_type: clientType }),
+      publicBankRec: (files: { bank: Blob; ledger: Blob; bankName?: string; ledgerName?: string } | "sample") => {
+        if (files === "sample") return req<M.PublicBankRecResult>("POST", "/public/tools/bank-reconciliation", { query: { sample: true } });
         const form = new FormData();
-        if (files.bank) form.append("bank", files.bank, "bank.csv");
-        if (files.ledger) form.append("ledger", files.ledger, "ledger.csv");
+        form.append("bank", files.bank, files.bankName ?? "bank.csv");
+        form.append("ledger", files.ledger, files.ledgerName ?? "ledger.csv");
         return req<M.PublicBankRecResult>("POST", "/public/tools/bank-reconciliation", { form });
       },
-      track: (b: M.AnalyticsEventIn) => post<unknown>("/analytics/events", b),
-      funnel: () => get<M.Funnel>("/analytics/funnel"),
-      kpis: () => get<M.Kpi[] | Record<string, unknown>>("/kpis"),
+      track: (b: M.AnalyticsEventIn) => post<{ accepted: boolean; dropped_props?: string[] }>("/analytics/events", b),
+      analyticsConsent: () => get<{ opt_out: boolean }>("/analytics/consent"),
+      setAnalyticsConsent: (optOut: boolean) => put<{ opt_out: boolean }>("/analytics/consent", { opt_out: optOut }),
+      funnel: (days?: number) => get<M.Funnel>("/analytics/funnel", { days }),
+      kpis: (days?: number) => get<M.Kpis>("/kpis", { days }),
       referrals: () => get<M.Referral[]>("/referrals"),
-      createReferral: (b: Record<string, unknown> = {}) => post<M.Referral>("/referrals", b),
-      referral: (code: string) => get<M.ReferralLanding>(`/referrals/${id(code)}`),
-      registerDevice: (b: M.DeviceIn) => post<unknown>("/devices", b),
+      createReferral: (b: { kind?: string; label?: string | null } = {}) => post<M.Referral>("/referrals", b),
+      referral: (code: string, anonId?: string) => get<M.ReferralLanding>(`/referrals/${id(code)}`, { anon_id: anonId }),
+      redeemReferral: (code: string) => post<Record<string, unknown>>(`/referrals/${id(code)}/redeem`),
+      registerDevice: (b: M.DeviceIn) => post<M.Device>("/devices", b),
+      devices: () => get<M.Device[]>("/devices"),
+      removeDevice: (did: string) => del<unknown>(`/devices/${id(did)}`),
     },
 
     integ: {
       importMappings: () => get<M.ImportMapping[]>("/import-mappings"),
-      createImportMapping: (b: Omit<M.ImportMapping, "id">) => post<M.ImportMapping>("/import-mappings", b),
-      runImport: (eid: string, mappingId: string, documentId: string) => post<M.ImportResult>(`/engagements/${id(eid)}/imports`, { mapping_id: mappingId, document_id: documentId }),
+      createImportMapping: (b: M.ImportMappingIn) => post<M.ImportMapping>("/import-mappings", b),
+      runImport: (eid: string, mappingId: string, documentId: string) => post<M.ImportRun>(`/engagements/${id(eid)}/imports`, { mapping_id: mappingId, document_id: documentId }),
+      imports: (eid: string) => get<M.ImportRun[]>(`/engagements/${id(eid)}/imports`),
       exportTransactions: (eid: string, fmt: "csv" | "xlsx") => download(`/engagements/${id(eid)}/exports/transactions.${fmt}`),
-      tallyImport: (eid: string, b: Record<string, unknown> = {}) => post<M.ImportResult>(`/engagements/${id(eid)}/tally/import`, b),
-      tallyExport: (eid: string) => download(`/engagements/${id(eid)}/tally/export.xml`),
-      zohoConnectUrl: () => url("/integrations/zoho/connect"),
-      zohoSync: (eid: string) => post<M.ImportResult>(`/engagements/${id(eid)}/zoho/sync`),
+      exportExceptions: (eid: string, fmt: "csv" | "xlsx") => download(`/engagements/${id(eid)}/exports/exceptions.${fmt}`),
+      exportRuns: (eid: string) => get<M.ExportRun[]>(`/engagements/${id(eid)}/exports`),
+      itrJson: (eid: string, form = "ITR1") => get<M.ItrExport>(`/engagements/${id(eid)}/exports/itr.json`, { form }),
+      taxSoftware: (eid: string, format?: string) => download(`/engagements/${id(eid)}/exports/tax-software`, { format }),
+      tallyFormats: () => get<{ import: string[]; export: string[]; validation: string }>("/integrations/tally/formats"),
+      /** Import a Tally XML export (file upload) or an already uploaded document. */
+      tallyImport: (eid: string, src: { file: UploadFile; name: string } | { documentId: string }) => {
+        const form = new FormData();
+        if ("documentId" in src) form.append("document_id", src.documentId);
+        else form.append("file", src.file as Blob, src.name);
+        return postForm<M.TallyImportOut>(`/engagements/${id(eid)}/tally/import`, form);
+      },
+      tallyLedgers: (eid: string) => get<M.TallyLedger[]>(`/engagements/${id(eid)}/tally/ledgers`),
+      tallyMappingExceptions: (eid: string) => get<M.TallyMappingExceptions>(`/engagements/${id(eid)}/tally/mapping-exceptions`),
+      tallyLedgerMap: (eid: string, items: { account_code: string; tally_ledger: string }[]) => put<unknown>(`/engagements/${id(eid)}/tally/ledger-map`, { items }),
+      tallyExport: (eid: string, bankLedger?: string) => download(`/engagements/${id(eid)}/tally/export.xml`, { bank_ledger: bankLedger }),
+      tallyExportReport: (eid: string, bankLedger?: string) => get<M.TallyExportReport>(`/engagements/${id(eid)}/tally/export-report`, { bank_ledger: bankLedger }),
+      zohoStatus: () => get<M.ZohoStatus>("/integrations/zoho"),
+      zohoDisconnect: () => del<unknown>("/integrations/zoho"),
+      /** Starts the Zoho OAuth flow: navigate the browser to `authorize_url` (admin only). */
+      zohoConnect: () => get<{ authorize_url: string; scopes: string[]; data_centre: string }>("/integrations/zoho/connect"),
+      zohoSync: (eid: string, b: { organization_id?: string | null; date_from?: string | null; date_to?: string | null; include?: string[] } = {}) =>
+        post<M.ImportRun>(`/engagements/${id(eid)}/zoho/sync`, b),
+      zohoSyncs: (eid: string) => get<M.ImportRun[]>(`/engagements/${id(eid)}/zoho/syncs`),
       inboxAddress: (eid: string) => get<M.InboxAddress>(`/engagements/${id(eid)}/inbox-address`),
-      driveImport: (b: Record<string, unknown>) => post<M.ImportResult>("/integrations/drive/import", b),
-      outlookImport: (b: Record<string, unknown>) => post<M.ImportResult>("/integrations/outlook/import", b),
+      rotateInboxAddress: (eid: string) => post<M.InboxAddress>(`/engagements/${id(eid)}/inbox-address/rotate`),
+      inboundItems: (eid: string) => get<M.InboundItem[]>(`/engagements/${id(eid)}/inbound-items`),
+      heldItems: () => get<M.InboundItem[]>("/inbound/held"),
+      assignInbound: (itemId: string, engagementId: string, reason: string) => post<M.InboundItem>(`/inbound/items/${id(itemId)}/assign`, { engagement_id: engagementId, reason }),
+      discardInbound: (itemId: string, reason: string) => post<M.InboundItem>(`/inbound/items/${id(itemId)}/discard`, { reason }),
+      consents: () => get<M.IntegrationConsent[]>("/integrations/consents"),
+      grantConsent: (b: M.ConsentIn) => post<M.IntegrationConsent>("/integrations/consents", b),
+      revokeConsent: (cid: string) => del<unknown>(`/integrations/consents/${id(cid)}`),
+      driveImport: (b: { engagement_id: string; file_ids: string[]; access_token: string }) => post<M.CloudImportOut>("/integrations/drive/import", b),
+      outlookImport: (b: { engagement_id: string; message_id: string; access_token: string; attachment_ids?: string[] | null }) => post<M.CloudImportOut>("/integrations/outlook/import", b),
       apiClients: () => get<M.ApiClient[]>("/api-clients"),
-      createApiClient: (b: { name: string; scopes: string[] }) => post<M.ApiClient>("/api-clients", b),
+      createApiClient: (b: M.ApiClientIn) => post<M.ApiClient>("/api-clients", b),
       deleteApiClient: (cid: string) => del<unknown>(`/api-clients/${id(cid)}`),
       webhooks: () => get<M.Webhook[]>("/webhooks"),
-      createWebhook: (b: { url: string; events: string[] }) => post<M.Webhook>("/webhooks", b),
+      createWebhook: (b: M.WebhookIn) => post<M.Webhook>("/webhooks", b),
       deleteWebhook: (wid: string) => del<unknown>(`/webhooks/${id(wid)}`),
-      webhookDeliveries: (wid: string) => get<M.WebhookDelivery[]>(`/webhooks/${id(wid)}/deliveries`),
-      itrJson: (eid: string) => download(`/engagements/${id(eid)}/exports/itr.json`),
-      taxSoftware: (eid: string, format: string) => download(`/engagements/${id(eid)}/exports/tax-software`, { format }),
+      testWebhook: (wid: string) => post<M.WebhookDelivery>(`/webhooks/${id(wid)}/test`),
+      webhookDeliveries: (wid: string, limit?: number) => get<M.WebhookDelivery[]>(`/webhooks/${id(wid)}/deliveries`, { limit }),
+      redeliver: (deliveryId: string) => post<M.WebhookDelivery>(`/webhooks/deliveries/${id(deliveryId)}/redeliver`),
     },
   };
 }
