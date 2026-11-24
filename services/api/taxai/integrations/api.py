@@ -257,12 +257,12 @@ def zoho_callback(request: Request, code: str | None = None, state: str | None =
                   db: Session = Depends(get_db, scope="function")):
     web = get_settings().web_origin.rstrip("/")
     if error:
-        return RedirectResponse(f"{web}/settings/integrations?zoho=denied", status_code=303)
+        return RedirectResponse(f"{web}/app/settings/integrations?zoho=denied", status_code=303)
     if not code or not state:
         raise HTTPException(400, "missing code or state")
     conn = zoho.complete_callback(db, code, state, request.query_params.get("accounts-server"))
     result = "connected" if conn.status == "active" else "error"
-    return RedirectResponse(f"{web}/settings/integrations?zoho={result}", status_code=303)
+    return RedirectResponse(f"{web}/app/settings/integrations?zoho={result}", status_code=303)
 
 
 @router.delete("/integrations/zoho")

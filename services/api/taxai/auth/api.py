@@ -195,6 +195,7 @@ def invite(body: InviteIn, c: Ctx = Depends(ctx)):
                      token_hash=token_hash(tok), invited_by=c.user_id,
                      expires_at=datetime.now(timezone.utc) + timedelta(days=7))
     c.db.add(inv)
+    c.db.flush()  # assign inv.id before it is audited and returned
     audit.record(c.db, c.firm_id, c.user_id, "member.invited", "invitation", inv.id, after={"email": inv.email, "role": inv.role})
     # The token is delivered by email (outbox) in production; returned here for the admin UI.
     return {"invitation_id": str(inv.id), "token": tok}
