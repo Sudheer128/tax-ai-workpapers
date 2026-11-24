@@ -32,13 +32,13 @@ workpapers and demo; offline AI).
   (INTEG exports treat `ready` as verified).
 
 ## Left open
-- [ ] No "accept document with parser warnings" action: such documents stay `needs_review` until re-uploaded/fixed.
+- [x] Reviewer action POST /documents/{id}/accept-warnings {reason}: review role, fields answered first, warnings kept as `accepted:parse:...`, audited (tests/test_accept_warnings.py).
   Product decision needed (who may accept, audit wording).
 - [ ] ais_vs_books / 26as_vs_books treat every `ledger` row as books income; they need an income-ledger filter
   (account_code or ledger type) before they are meaningful when the books include a bank-account ledger.
 - [ ] Bank-to-ledger account tie is name-based; set `account_code` on both sides when real ledgers name accounts
   differently. Rule-pack changes (scope, counterparty fallback) are draft and need SME review (R-01).
-- [ ] No rule pack for FY2024-25 (422). Add one if taxcalc/years need it.
+- [x] Draft rule pack IN-ITA1961-FY2024-25 derived from FY2025-26 (same Act); SME review pending (tests/test_rulepack_fy2425.py).
 - [ ] Reconciliation runs in-request (~1.7 s for 3k×3k); consider a background job for very large books.
 - [ ] Core change request: explanation/details columns on matches/exceptions (now in `recon_details`).
 - [ ] Public tool rate limit uses the socket IP; configure proxy headers at deploy.

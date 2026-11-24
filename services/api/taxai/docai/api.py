@@ -156,6 +156,45 @@ def _maybe_ready(c: Ctx, d: Document) -> None:
                      before={"status": "needs_review"}, after={"status": "ready"})
 
 
+class AcceptWarnings(BaseModel):
+    reason: str
+
+
+ACCEPTED_PREFIX = "accepted:"
+
+
+@router.post("/documents/{document_id}/accept-warnings")
+def accept_warnings(document_id: uuid.UUID, body: AcceptWarnings, c: Ctx = Depends(ctx)):
+    """A reviewer accepts a document's review-class parser warnings (e.g. a totals difference they
+    verified against the issuer's copy). Fields still needing review must be answered first; the
+    warnings stay visible, marked accepted, and the decision is audited with its reason."""
+    c.require("review")
+    d = get_document(c, document_id)
+    reason = (body.reason or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(422, "a reason of at least 5 characters is required")
+    if d.status != "needs_review":
+        raise HTTPException(409, f"document is {d.status}, not awaiting review")
+    pending = c.db.scalar(select(func.count()).select_from(ExtractedField).where(
+        ExtractedField.document_id == d.id, ExtractedField.status == "needs_review"))
+    if pending:
+        raise HTTPException(409, f"{pending} field(s) still need review; confirm, correct or reject them first")
+    try:
+        from taxai.parsers.stages import FLAG_PREFIX
+    except Exception:
+        FLAG_PREFIX = "parse:"
+    flags = list(d.quality_flags or [])
+    accepted = [f for f in flags if str(f).startswith(FLAG_PREFIX)]
+    if not accepted:
+        raise HTTPException(409, "document has no parser warnings to accept")
+    d.quality_flags = [ACCEPTED_PREFIX + f if str(f).startswith(FLAG_PREFIX) else f for f in flags]
+    d.status = "ready"
+    audit.record(c.db, c.firm_id, c.user_id, "document.warnings_accepted", "document", d.id,
+                 before={"status": "needs_review", "warnings": accepted}, after={"status": "ready"}, reason=reason)
+    from taxai.documents.api import doc_out
+    return doc_out(d)
+
+
 @router.get("/evidence/{ref_type}/{ref_id}")
 def evidence(ref_type: str, ref_id: uuid.UUID, c: Ctx = Depends(ctx)):
     c.require("read")
