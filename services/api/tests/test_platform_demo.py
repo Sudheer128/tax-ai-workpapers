@@ -32,7 +32,9 @@ def test_T010_anonymous_demo_completes_in_three_actions(app, monkeypatch):
     steps = {s["step"]: s for s in r.json()["steps"]}
     assert steps["upload"]["status"] == "done" and len(steps["upload"]["files"]) == 3
     assert steps["analyze"]["status"] == "done"
-    assert {x["kind"] for x in steps["analyze"]["runs"]} == {"bank_vs_books", "26as_vs_books"}
+    # 26as_vs_books / ais_vs_books are not run by the demo: its only books are a bank-account ledger
+    # (the real-pack version of this test is tests/test_integration_e2e.py)
+    assert {x["kind"] for x in steps["analyze"]["runs"]} == {"bank_vs_books"}
     assert steps["download"]["status"] == "ready" and r.json()["workpaper_id"]
     docs = demo.get(f"/v1/engagements/{eid}/documents").json()
     assert len(docs) == 3 and all(d["source"] == "demo" and d["status"] in ("ready", "needs_review") for d in docs)

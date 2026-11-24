@@ -28,10 +28,12 @@ DEMO_TTL = timedelta(hours=24)
 DEMO_FY = "2025-26"
 STEPS = ("upload", "analyze", "download")
 # Reconciliations worth running for the document types present in the sample pack.
+# ais_vs_books / 26as_vs_books are deliberately not run: they compare AIS / 26AS income against income
+# ledgers in the books, and the sample's only books are a bank-account ledger (`ledger` covers both), so
+# they would report every bank movement as "missing in AIS". The salaried demo's TDS check is
+# form16_vs_26as instead.
 RECON_KINDS = [
     ("bank_vs_books", {"bank_statement", "ledger"}),
-    ("ais_vs_books", {"ais", "ledger"}),
-    ("26as_vs_books", {"form26as", "ledger"}),
     ("form16_vs_26as", {"form16", "form26as"}),
     ("gstr2b_vs_books", {"gstr2b", "purchase_register"}),
 ]
@@ -39,7 +41,8 @@ RECON_KINDS = [
 
 class DemoSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="TAXAI_DEMO_", env_file=".env", extra="ignore")
-    template_code: str = "income_tax_individual"  # workpaper template used for the demo (WP module)
+    # workpaper template used for the demo; the WP module's `DEMO_TEMPLATE_CODE` takes precedence
+    template_code: str = "income_tax_summary"
     max_starts_per_ip_hour: int = 20
 
 
