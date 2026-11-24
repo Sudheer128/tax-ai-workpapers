@@ -55,6 +55,9 @@ class Rules:
     tax_tolerance_paise: int = 0
     key_fields: tuple = ()
     mismatch_keys: tuple = ()
+    # Second key set tried for rows still unpaired after `mismatch_keys` (e.g. counterparty when bank and books
+    # share no cheque/UTR number). Same date window; empty = no second pass.
+    mismatch_fallback_keys: tuple = ()
     mismatch_date_window_days: int | None = None
     period: str | None = None
     aggregate_by: tuple = ()
@@ -80,11 +83,11 @@ class Rules:
             r = rules
         else:
             known = {f for f in cls.__dataclass_fields__}
-            unknown = set(rules) - known - {"left", "right", "optional", "description"}
+            unknown = set(rules) - known - {"left", "right", "optional", "description", "left_scope"}
             if unknown:
                 raise ValueError(f"unknown rule keys: {sorted(unknown)}")
             kw = {k: v for k, v in rules.items() if k in known}
-            for k in ("key_fields", "mismatch_keys", "aggregate_by", "group_by"):
+            for k in ("key_fields", "mismatch_keys", "mismatch_fallback_keys", "aggregate_by", "group_by"):
                 if k in kw:
                     kw[k] = tuple(kw[k])
             r = cls(**kw)
@@ -109,13 +112,14 @@ class Rules:
             raise ValueError("period must be null, 'month' or 'quarter'")
         if self.reference_normalizer not in NORMALIZERS:
             raise ValueError(f"reference_normalizer must be one of {sorted(NORMALIZERS)}")
-        for k in (*self.key_fields, *self.mismatch_keys, *self.aggregate_by, *self.group_by):
+        for k in (*self.key_fields, *self.mismatch_keys, *self.mismatch_fallback_keys, *self.aggregate_by,
+                  *self.group_by):
             if k not in FIELDS:
                 raise ValueError(f"unknown key field '{k}'")
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        for k in ("key_fields", "mismatch_keys", "aggregate_by", "group_by"):
+        for k in ("key_fields", "mismatch_keys", "mismatch_fallback_keys", "aggregate_by", "group_by"):
             d[k] = list(d[k])
         return d
 
@@ -386,6 +390,7 @@ class _Engine:
         self.used: set[str] = set()  # fingerprints consumed (matched or covered by an exception)
         self.matches: list[MatchOut] = []
         self.exceptions: list[ExceptionOut] = []
+        self._mkeys: tuple = tuple(rules.mismatch_keys)
         self.r_index = {r.fingerprint: r for r in right}
 
     # -- predicates
@@ -580,7 +585,7 @@ class _Engine:
                        f"{ru.right_label}" + (f" within ±{ru.date_window_days} day(s)" if ru.date_window_days
                                               is not None and stage == "tolerance" else "")
                        + (f" and {fmt_inr(ru.amount_tolerance_paise)} tolerance" if stage == "tolerance" else
-                          f" sharing {', '.join(ru.mismatch_keys)}")
+                          f" sharing {', '.join(self._mkeys)}")
                        + (f"; {len(contested)} candidate(s) are also claimed by another row" if contested else "")
                        + ". Not auto-matched: a reviewer must pick the correct one.")
                 self._exc(ru.ambiguous_kind, [a, *mine], a, None, a.amount_paise, cl, why,
@@ -602,20 +607,24 @@ class _Engine:
         return f"Tolerance match: {self._label(a)} ~ {self._label(b)}; " + ("; ".join(bits) or "within tolerance") + "."
 
     def mismatch(self) -> None:
+        for keys in (self.rules.mismatch_keys, self.rules.mismatch_fallback_keys):
+            if keys:
+                self._mismatch_pass(tuple(keys))
+
+    def _mismatch_pass(self, keys: tuple) -> None:
         ru = self.rules
-        if not ru.mismatch_keys:
-            return
+        self._mkeys = keys  # named in the explanations of the exceptions this pass raises
         index: dict = defaultdict(list)
         for r in self.R:
             if r.fingerprint not in self.used:
-                k = self._keys(r, ru.mismatch_keys)
+                k = self._keys(r, keys)
                 if k is not None:
                     index[(r.dir_key, k)].append(r)
         cands: dict[str, list[Row]] = {}
         for a in self.L:
             if a.fingerprint in self.used:
                 continue
-            k = self._keys(a, ru.mismatch_keys)
+            k = self._keys(a, keys)
             if k is None:
                 continue
             found = []
@@ -639,8 +648,8 @@ class _Engine:
         dd = self._date_diff(a, b)
         details = {"stage": "mismatch", "diff_paise": diff, "tax_diff_paise": td, "date_diff_days": dd,
                    "value_mismatch": value_bad, "tax_mismatch": bool(tax_bad), "period_mismatch": period_bad,
-                   "matched_on": list(ru.mismatch_keys)}
-        on = f"same {', '.join(ru.mismatch_keys)}"
+                   "matched_on": list(self._mkeys)}
+        on = f"same {', '.join(self._mkeys)}"
         if value_bad or tax_bad:
             parts = []
             if value_bad:

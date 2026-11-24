@@ -44,6 +44,10 @@
           "mismatch_keys": [
             "reference"
           ],
+          "mismatch_fallback_keys": [
+            "counterparty"
+          ],
+          "left_scope": "bank_named_in_books_ledger",
           "mismatch_date_window_days": 10,
           "missing_left_kind": "missing_in_books",
           "missing_right_kind": "missing_in_bank",

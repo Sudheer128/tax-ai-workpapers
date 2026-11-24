@@ -116,6 +116,10 @@ def normalize_txn_values(source_kind: str, description: str, counterparty_: str 
         if not ref and nref:
             ref = nref
             extra["reference_from_narration"] = True
+    elif source_kind == "ledger" and not cp and description:
+        # A ledger row's Particulars name the other side of the entry (the party / contra ledger); recon's
+        # bank_vs_books mismatch pass pairs bank and books rows by counterparty when no cheque/UTR is shared.
+        cp = description
     if cp and "raw_counterparty" not in extra:
         extra["raw_counterparty"] = cp
     tid, kind = tax_id(tax_id_)

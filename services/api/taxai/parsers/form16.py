@@ -7,6 +7,7 @@ import re
 from taxai.parsers.base import ParseResult
 from taxai.parsers.common import AMT, PAN_RE, TAN_RE, Parser, check_equal, pdf_txn, safe_money
 from taxai.parsers.layout import extract_table
+from taxai.parsers.money import ay_to_fy
 from taxai.parsers.source import Source, pdf_field
 
 SPEC = {"quarter": ["Quarter", "Quarter(s)"], "receipt": ["Receipt Number", "Receipt Numbers", "Receipt No"],
@@ -55,6 +56,13 @@ class Form16Parser(Parser):
                                             counterparty=res.value("employer_name"),
                                             extra={"quarter": r.text("quarter"),
                                                    "tds_deposited_paise": safe_money(r.text("deposited"))}))
+        # FY quarter as recon reads it (`extra.period` = "2025-26-Q1"): the rows carry no date, so without it
+        # form16_vs_26as cannot aggregate Form 16 and 26AS by TAN + section + quarter.
+        fy = (ay_to_fy(res.value("assessment_year")) if res.value("assessment_year") else res.value("tax_year"))
+        for t in res.transactions:
+            q = (t.extra.get("quarter") or "").strip().upper()
+            if fy and re.fullmatch(r"Q[1-4]", q):
+                t.extra["period"] = f"{fy}-{q}"
         tot = next((s for s in specials if s.label.lower().startswith("total")), None)
         tds_rows = sum(t.tax_paise or 0 for t in res.transactions)
         amt_rows = sum(t.amount_paise for t in res.transactions)

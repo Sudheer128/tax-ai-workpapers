@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from taxai import audit
 from taxai.hooks import fire
-from taxai.models import Document, Engagement, Match, ReconException, ReconRun, Transaction
+from taxai.models import Document, Engagement, ExtractedField, Match, ReconException, ReconRun, Transaction
 from taxai.recon import engine, rulepacks
 from taxai.recon.models import ReconDetail
 
@@ -45,6 +45,30 @@ def load_transactions(db: Session, engagement_id: uuid.UUID, source_kinds: list[
                 Transaction.superseded.is_(False), Document.status.not_in(SKIP_DOC_STATUSES))
          .order_by(Transaction.document_id, Transaction.row_index))
     return list(db.scalars(q))
+
+
+def _norm_name(s: str | None) -> str:
+    return "".join(ch for ch in (s or "").upper() if ch.isalnum())
+
+
+def scope_bank_to_books(db: Session, left: list[Transaction], right: list[Transaction]) -> tuple[list, list[str]]:
+    """Rule `left_scope: bank_named_in_books_ledger` (bank_vs_books). The books here are a bank-account ledger;
+    when the engagement also holds statements of other accounts (e.g. a savings account with no books), all
+    their rows would surface as "missing in books". Keep only statements whose printed bank name appears in the
+    name of a books ledger ("Kaveri Synthetic Bank Ltd - Current A/c"). If no statement can be tied to a
+    ledger that way (names not extracted, or no match at all), every statement is kept: never silently drop
+    rows we cannot place. Returns (kept rows, ids of statements left out)."""
+    def names(doc_ids, key):
+        return {f.document_id: f.value_text for f in db.scalars(select(ExtractedField).where(
+            ExtractedField.document_id.in_(list(doc_ids)), ExtractedField.field_key == key,
+            ExtractedField.status != "rejected")) if f.value_text}
+    banks = names({t.document_id for t in left}, "bank_name")
+    ledgers = [_norm_name(v) for v in names({t.document_id for t in right}, "ledger_name").values()]
+    tied = {d for d, b in banks.items() if _norm_name(b) and any(_norm_name(b) in lg for lg in ledgers)}
+    if not tied:
+        return left, []
+    out = sorted({str(t.document_id) for t in left if t.document_id not in tied})
+    return [t for t in left if t.document_id in tied], out
 
 
 def _exceptions_for_kind(db: Session, engagement_id: uuid.UUID, kind: str) -> list[ReconException]:
@@ -77,9 +101,13 @@ def run_reconciliation(db: Session, firm_id: uuid.UUID, engagement_id: uuid.UUID
         rules = rulepacks.leg_rules(pack.content, leg)
         left = load_transactions(db, engagement_id, leg["left"])
         right = load_transactions(db, engagement_id, leg["right"])
+        scoped_out: list[str] = []
+        if leg.get("left_scope") == "bank_named_in_books_ledger":
+            left, scoped_out = scope_bank_to_books(db, left, right)
         if leg.get("optional") and not left:
             continue
         res = engine.match([txn_row(t) for t in left], [txn_row(t) for t in right], rules)
+        res.rules["scoped_out_documents"] = scoped_out
         leg_results.append((leg, res))
 
     input_hash = hashlib.sha256(json.dumps(

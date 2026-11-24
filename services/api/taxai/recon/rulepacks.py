@@ -47,6 +47,8 @@ def validate(content: dict) -> None:
             if not leg.get("left") or not leg.get("right"):
                 raise ValueError(f"{kind}: leg needs left and right source kinds")
             leg_rules(content, leg)  # raises on bad values (e.g. float tolerances)
+            if leg.get("left_scope") not in (None, "bank_named_in_books_ledger"):
+                raise ValueError(f"{kind}: unknown left_scope {leg['left_scope']!r}")
 
 
 def leg_rules(content: dict, leg: dict) -> Rules:
