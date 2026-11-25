@@ -7,6 +7,8 @@ PY="$ROOT/.venv/Scripts/python"
 API_PORT="${API_PORT:-8000}"   # set API_PORT=8001 if something else holds 8000
 export NEXT_PUBLIC_API_URL="${NEXT_PUBLIC_API_URL:-http://localhost:$API_PORT}"
 export TAXAI_PUBLIC_API_URL="${TAXAI_PUBLIC_API_URL:-http://localhost:$API_PORT}"
+WEB_PORT="${WEB_PORT:-3000}"   # set WEB_PORT=3002 if something else holds 3000
+export TAXAI_WEB_ORIGIN="${TAXAI_WEB_ORIGIN:-http://localhost:$WEB_PORT}"
 
 docker.exe compose -f "$ROOT/infra/docker-compose.yml" up -d
 (cd "$ROOT/services/api" && "$PY" -m taxai.migrate)
@@ -16,9 +18,9 @@ API=$!
 (cd "$ROOT/services/api" && "$PY" -m taxai.worker) &
 WORKER=$!
 if [ -d "$ROOT/apps/web/node_modules" ]; then
-  (cd "$ROOT/apps/web" && npm run dev) &
+  (cd "$ROOT/apps/web" && npx next dev -p "$WEB_PORT") &
   WEB=$!
 fi
 trap 'kill $API $WORKER ${WEB:-} 2>/dev/null' INT TERM EXIT
-echo "API http://localhost:$API_PORT/docs  ·  Web http://localhost:3000"
+echo "API http://localhost:$API_PORT/docs  ·  Web http://localhost:$WEB_PORT"
 wait
