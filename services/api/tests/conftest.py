@@ -33,6 +33,7 @@ def test_database():
         "TAXAI_STORAGE_DIR": tmp,
         "TAXAI_AI_PROVIDER": "offline",
         "TAXAI_CLAMAV_REQUIRED": "false",
+        "TAXAI_MFA_DISABLED": "false",  # a local .env may switch MFA off for manual testing
     })
     from taxai import db, storage
     from taxai.config import get_settings

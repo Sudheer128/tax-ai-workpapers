@@ -216,3 +216,27 @@ def test_engagement_tax_law_by_year(app):
     assert new_engagement(a, fy="2026-27", client_name="New Act")["engagement"]["tax_law"] == "ITA2025"
     cl = a.post("/v1/clients", json={"name": "Bad FY"}).json()
     assert a.post("/v1/engagements", json={"client_id": cl["id"], "name": "x", "financial_year": "2025-27"}).status_code == 422
+
+
+def test_mfa_disabled_switch_is_dev_only(app, monkeypatch):
+    from taxai.config import get_settings
+    a = new_firm(app)  # has MFA enrolled
+    http = TestClient(app)
+    try:
+        monkeypatch.setenv("TAXAI_MFA_DISABLED", "true")
+        get_settings.cache_clear()
+        r = http.post("/v1/auth/login", json={"email": a.email, "password": "correct-horse-1"}).json()
+        assert r["mfa_required"] is False and r["mfa_enroll_required"] is False and r["mfa_passed"] is True
+        assert http.get("/v1/clients", headers={"Authorization": f"Bearer {r['token']}"}).status_code == 200
+        s = http.post("/v1/auth/signup", json={"firm_name": "No MFA Co", "name": "B", "email": f"n{uuid.uuid4().hex[:6]}@x.com",
+                                               "password": "correct-horse-1"}).json()
+        assert s["mfa_enroll_required"] is False
+        assert http.get("/v1/clients", headers={"Authorization": f"Bearer {s['token']}"}).status_code == 200
+
+        monkeypatch.setenv("TAXAI_ENV", "prod")  # never honoured in production
+        get_settings.cache_clear()
+        r = http.post("/v1/auth/login", json={"email": a.email, "password": "correct-horse-1"}).json()
+        assert r["mfa_required"] is True and r["mfa_passed"] is False
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()

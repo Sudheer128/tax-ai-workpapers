@@ -72,6 +72,11 @@ def _issue(db: Session, response: Response, user: User, firm_id: uuid.UUID | Non
     return {"token": tok, "mfa_passed": mfa_passed}
 
 
+def _mfa_off() -> bool:
+    s = get_settings()
+    return s.mfa_disabled and s.env != "prod"
+
+
 def _firm_requires_mfa(db: Session, firm_id: uuid.UUID | None) -> bool:
     if not firm_id:
         return True
@@ -91,8 +96,8 @@ def signup(body: SignupIn, response: Response, db: Session = Depends(get_db, sco
     set_context(db, firm.id, user.id)
     db.add(Membership(firm_id=firm.id, user_id=user.id, role="firm_admin"))
     audit.record(db, firm.id, user.id, "firm.created", "firm", firm.id, after={"name": firm.name})
-    out = _issue(db, response, user, firm.id, mfa_passed=False)
-    return {**out, "firm_id": str(firm.id), "mfa_enroll_required": True}
+    out = _issue(db, response, user, firm.id, mfa_passed=_mfa_off())
+    return {**out, "firm_id": str(firm.id), "mfa_enroll_required": not _mfa_off()}
 
 
 @router.post("/login")
@@ -109,10 +114,10 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db, scope
     set_context(db, None, user.id)
     m = db.scalar(select(Membership).where(Membership.user_id == user.id).order_by(Membership.created_at))
     firm_id = m.firm_id if m else None
-    needs = user.mfa_enabled or _firm_requires_mfa(db, firm_id)
+    needs = not _mfa_off() and (user.mfa_enabled or _firm_requires_mfa(db, firm_id))
     out = _issue(db, response, user, firm_id, mfa_passed=not needs)
     return {**out, "firm_id": str(firm_id) if firm_id else None,
-            "mfa_required": user.mfa_enabled, "mfa_enroll_required": needs and not user.mfa_enabled}
+            "mfa_required": needs and user.mfa_enabled, "mfa_enroll_required": needs and not user.mfa_enabled}
 
 
 @router.post("/mfa/setup")
@@ -221,7 +226,7 @@ def accept_invite(body: AcceptIn, response: Response, db: Session = Depends(get_
     db.add(Membership(firm_id=inv.firm_id, user_id=user.id, role=inv.role, client_id=inv.client_id))
     inv.used = True
     audit.record(db, inv.firm_id, user.id, "member.joined", "user", user.id, after={"role": inv.role})
-    needs = user.mfa_enabled or _firm_requires_mfa(db, inv.firm_id)
+    needs = not _mfa_off() and (user.mfa_enabled or _firm_requires_mfa(db, inv.firm_id))
     out = _issue(db, response, user, inv.firm_id, mfa_passed=not needs)
     return {**out, "firm_id": str(inv.firm_id), "mfa_enroll_required": needs and not user.mfa_enabled,
-            "mfa_required": user.mfa_enabled}
+            "mfa_required": needs and user.mfa_enabled}

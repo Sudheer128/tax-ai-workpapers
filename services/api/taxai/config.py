@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     master_key: str = "ZGV2LW9ubHktbWFzdGVyLWtleS0zMi1ieXRlcy0hISE="
 
     session_ttl_hours: int = 12
+    # Local testing only: skip two-step login for everyone. Ignored when env == "prod".
+    mfa_disabled: bool = False
     max_upload_mb: int = 50
 
     anthropic_api_key: str | None = None
