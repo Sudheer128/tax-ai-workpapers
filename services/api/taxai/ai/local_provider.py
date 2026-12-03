@@ -13,6 +13,25 @@ from taxai.ai.gateway import AIProviderError, AIResult
 from taxai.ai.settings import ai_settings
 
 _MARK = re.compile(r"\[(\d{1,3})\]")
+_SPACE_PUNCT = re.compile(r"\s+([.,;:!?])")
+
+
+def _strip_markers(text: str) -> str:
+    return _SPACE_PUNCT.sub(r"\1", _MARK.sub("", text)).strip()
+
+
+def marker_citations(text: str, documents: list[dict]) -> tuple[str, list[dict]]:
+    """Map `[n]` markers to documents. Each cited sentence is its own claim (markers removed), like native citations."""
+    from taxai.ai.grounding import sentences
+    cites = []
+    for sent in sentences(text):
+        claim = _strip_markers(sent)
+        for m in _MARK.finditer(sent):
+            i = int(m.group(1)) - 1
+            if 0 <= i < len(documents):
+                cites.append({"type": "marker", "document_index": i, "document_title": documents[i].get("title"),
+                              "cited_text": _doc_text(documents[i]), "start": None, "end": None, "claim": claim})
+    return _strip_markers(text), cites
 
 
 def _http() -> httpx.Client:
@@ -78,12 +97,7 @@ def call(*, firm_id, task, system, messages, schema=None, documents=None, citati
             raise AIProviderError(f"local model returned invalid JSON: {e}", retryable=False)
     cites = []
     if citations and documents:
-        for m in _MARK.finditer(text):
-            i = int(m.group(1)) - 1
-            if 0 <= i < len(documents):
-                cites.append({"type": "marker", "document_index": i, "document_title": documents[i].get("title"),
-                              "cited_text": _doc_text(documents[i]), "start": None, "end": None, "claim": text})
-        text = _MARK.sub("", text).strip()
+        text, cites = marker_citations(text, documents)
     usage = {"input_tokens": int(body.get("prompt_eval_count") or 0), "output_tokens": int(body.get("eval_count") or 0),
              "cost_micros": 0}
     return AIResult(text=text, data=data, citations=cites, model=body.get("model") or req["model"], route="local",

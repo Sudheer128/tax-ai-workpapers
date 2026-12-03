@@ -243,7 +243,7 @@ def test_local_provider_request_and_marker_citations(monkeypatch):
                                           "source": {"type": "text", "data": "TDS deducted 10,000"}}])
     assert seen["url"] == "http://gpu.internal:11434/api/chat" and seen["body"]["stream"] is False
     assert "TDS deducted 10,000" in seen["body"]["messages"][0]["content"]
-    assert res.text == "TDS is 10,000 ." and res.citations[0]["document_index"] == 0
+    assert res.text == "TDS is 10,000." and res.citations[0]["document_index"] == 0
     assert res.usage == {"input_tokens": 50, "output_tokens": 7, "cost_micros": 0} and res.route == "local"
 
 
@@ -347,3 +347,11 @@ def test_gemini_provider_uses_openai_compatible_endpoint(monkeypatch):
     monkeypatch.setattr(ai_settings(), "gemini_api_key", None)
     with pytest.raises(AIProviderError):
         gemini_provider.call(firm_id=uuid.uuid4(), task="ask", system="s", messages=[{"role": "user", "content": "x"}])
+
+
+def test_marker_citations_are_per_sentence_without_markers():
+    docs = [{"title": "a", "source": {"type": "text", "data": "A"}}, {"title": "b", "source": {"type": "text", "data": "B"}}]
+    text, cites = local_provider.marker_citations("Deduction is 75,000 [1]. It applies from 2024-04-01 [2]. Uncited.", docs)
+    assert text == "Deduction is 75,000. It applies from 2024-04-01. Uncited."
+    assert [(c["document_index"], c["claim"]) for c in cites] == [
+        (0, "Deduction is 75,000."), (1, "It applies from 2024-04-01.")]

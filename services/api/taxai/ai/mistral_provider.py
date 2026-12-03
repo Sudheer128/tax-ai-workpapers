@@ -14,7 +14,7 @@ from typing import Callable
 import httpx
 
 from taxai.ai.gateway import AIProviderError, AIResult
-from taxai.ai.local_provider import _MARK, _doc_text, _text_of
+from taxai.ai.local_provider import _doc_text, _text_of, marker_citations
 from taxai.ai.settings import ai_settings
 
 
@@ -93,12 +93,7 @@ def chat_call(spec: ChatSpec, *, system, messages, schema=None, documents=None, 
             raise AIProviderError(f"{spec.label} returned invalid JSON: {e}", retryable=False)
     cites = []
     if citations and documents:
-        for m in _MARK.finditer(text):
-            i = int(m.group(1)) - 1
-            if 0 <= i < len(documents):
-                cites.append({"type": "marker", "document_index": i, "document_title": documents[i].get("title"),
-                              "cited_text": _doc_text(documents[i]), "start": None, "end": None, "claim": text})
-        text = _MARK.sub("", text).strip()
+        text, cites = marker_citations(text, documents)
     u = body.get("usage") or {}
     tin, tout = int(u.get("prompt_tokens") or 0), int(u.get("completion_tokens") or 0)
     from taxai.ai.routing import PROVIDERS

@@ -95,7 +95,7 @@ def verify(res: AIResult, hits: list[corpus.Entry], tax_year: str) -> dict:
     kept, used, removed = [], [], 0
     for claim, cs in claims.items():
         idxs = sorted({c["document_index"] for c in cs})
-        allowed = grounding.number_set(*(hits[i].text for i in idxs))
+        allowed = grounding.number_set(tax_year, *(f"{_doc_title(hits[i])} {hits[i].text}" for i in idxs))
         if not claim or grounding.unsupported_numbers(claim, allowed):
             removed += 1
             continue
