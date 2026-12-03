@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from taxai.ai import anthropic_provider as ap
-from taxai.ai import gateway, local_provider
+from taxai.ai import gateway, local_provider, mistral_provider
 from taxai.ai.gateway import AIProviderError, AIRefused
 from taxai.ai.settings import ai_settings
 from taxai.config import get_settings
@@ -257,3 +257,72 @@ def test_local_provider_unconfigured_or_down(monkeypatch):
     with pytest.raises(AIProviderError) as ei:
         local_provider.call(firm_id=uuid.uuid4(), task="x", system="", messages=[])
     assert ei.value.retryable is True
+
+
+def test_mistral_provider_request_schema_and_marker_citations(monkeypatch):
+    seen = []
+
+    def handler(request: httpx.Request):
+        seen.append({"url": str(request.url), "auth": request.headers["authorization"], "body": json.loads(request.content)})
+        return httpx.Response(200, json={"model": "mistral-large-2411", "choices": [
+            {"message": {"content": '{"answer": "TDS is 10,000"}'}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1000, "completion_tokens": 500}})
+    monkeypatch.setattr(ai_settings(), "mistral_api_key", "test-key")
+    monkeypatch.setattr(mistral_provider, "_http", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    schema = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+    res = mistral_provider.call(firm_id=uuid.uuid4(), task="explain", system="sys", schema=schema,
+                                messages=[{"role": "user", "content": "Explain"}], options={"max_tokens": 900})
+    req = seen[0]
+    assert req["url"] == "https://api.mistral.ai/v1/chat/completions" and req["auth"] == "Bearer test-key"
+    assert req["body"]["response_format"]["json_schema"]["schema"] == schema and req["body"]["max_tokens"] == 900
+    assert res.data == {"answer": "TDS is 10,000"} and res.route == "mistral" and res.model == "mistral-large-2411"
+    assert res.usage == {"input_tokens": 1000, "output_tokens": 500, "cost_micros": 2000 + 3000}
+
+
+def test_mistral_schema_rejected_retries_in_json_mode_and_errors_are_typed(monkeypatch):
+    calls = []
+
+    def handler(request: httpx.Request):
+        body = json.loads(request.content)
+        calls.append(body["response_format"]["type"])
+        if body["response_format"]["type"] == "json_schema":
+            return httpx.Response(400, json={"message": "unsupported schema"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": 1}'}}], "usage": {}})
+    monkeypatch.setattr(ai_settings(), "mistral_api_key", "test-key")
+    monkeypatch.setattr(mistral_provider, "_http", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    res = mistral_provider.call(firm_id=uuid.uuid4(), task="coding", system="s", schema={"type": "object"},
+                                messages=[{"role": "user", "content": "x"}])
+    assert calls == ["json_schema", "json_object"] and res.data == {"a": 1}
+
+    monkeypatch.setattr(mistral_provider, "_http", lambda: httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(401))))
+    with pytest.raises(AIProviderError) as ei:
+        mistral_provider.call(firm_id=uuid.uuid4(), task="ask", system="s", messages=[{"role": "user", "content": "x"}])
+    assert ei.value.retryable is False
+    monkeypatch.setattr(ai_settings(), "mistral_api_key", None)
+    with pytest.raises(AIProviderError):
+        mistral_provider.call(firm_id=uuid.uuid4(), task="ask", system="s", messages=[{"role": "user", "content": "x"}])
+
+
+def test_gateway_uses_mistral_when_anthropic_is_not_configured(test_database, monkeypatch):
+    monkeypatch.setattr(get_settings(), "ai_provider", "anthropic")
+    monkeypatch.setattr(get_settings(), "anthropic_api_key", None)
+    monkeypatch.setattr(ap, "_client", None)
+    monkeypatch.setitem(gateway._providers, "anthropic", ap.call)
+    monkeypatch.setitem(gateway._providers, "mistral", mistral_provider.call)
+    monkeypatch.setattr(ai_settings(), "mistral_api_key", "test-key")
+    sent = {}
+
+    def handler(request: httpx.Request):
+        sent["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "TDS for [PAN_1] is 10,000 [1]."}}],
+                                         "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
+    monkeypatch.setattr(mistral_provider, "_http", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    fid = _firm({"ai_consent": {"accepted": True}})
+    with tenant_session(fid) as db:
+        res = gateway.complete(fid, "ask", system="", db=db, citations=True,
+                               messages=[{"role": "user", "content": "TDS for ABCDE1234F?"}],
+                               documents=[{"type": "document", "source": {"type": "text", "data": "TDS deducted: 10,000"},
+                                           "title": "d"}])
+    assert res.route == "mistral" and res.citations and res.citations[0]["document_index"] == 0
+    assert "ABCDE1234F" not in json.dumps(sent["body"])  # identifiers redacted before leaving the process

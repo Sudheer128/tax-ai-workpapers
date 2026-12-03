@@ -15,6 +15,11 @@ class AISettings(BaseSettings):
     local_ai_model: str = "llama3.1"
     local_ai_timeout_s: float = 120.0
     anthropic_timeout_s: float = 600.0
+    # Mistral La Plateforme (AI-12 alternative cloud route).
+    mistral_api_key: str | None = None
+    mistral_model: str = "mistral-medium-latest"
+    mistral_api_url: str = "https://api.mistral.ai/v1"
+    mistral_timeout_s: float = 300.0
     anthropic_max_retries: int = 2
     # Curated law corpus (F-036); defaults to <repo>/corpus.
     corpus_dir: str = str(REPO_ROOT / "corpus")
