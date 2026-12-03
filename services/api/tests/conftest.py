@@ -36,6 +36,7 @@ def test_database():
         "TAXAI_MFA_DISABLED": "false",  # a local .env may switch MFA off for manual testing
         "TAXAI_ANTHROPIC_API_KEY": "",  # never use real keys from a local .env in tests
         "TAXAI_MISTRAL_API_KEY": "",
+        "TAXAI_GEMINI_API_KEY": "",
     })
     from taxai import db, storage
     from taxai.config import get_settings

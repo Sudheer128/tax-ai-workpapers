@@ -20,6 +20,11 @@ class AISettings(BaseSettings):
     mistral_model: str = "mistral-medium-latest"
     mistral_api_url: str = "https://api.mistral.ai/v1"
     mistral_timeout_s: float = 300.0
+    # Google Gemini via its OpenAI-compatible endpoint (free tier: Google AI Studio key).
+    gemini_api_key: str | None = None
+    gemini_model: str = "gemini-2.5-flash"
+    gemini_api_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    gemini_timeout_s: float = 300.0
     anthropic_max_retries: int = 2
     # Curated law corpus (F-036); defaults to <repo>/corpus.
     corpus_dir: str = str(REPO_ROOT / "corpus")

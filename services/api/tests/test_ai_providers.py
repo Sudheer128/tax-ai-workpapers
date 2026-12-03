@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from taxai.ai import anthropic_provider as ap
-from taxai.ai import gateway, local_provider, mistral_provider
+from taxai.ai import gateway, gemini_provider, local_provider, mistral_provider
 from taxai.ai.gateway import AIProviderError, AIRefused
 from taxai.ai.settings import ai_settings
 from taxai.config import get_settings
@@ -326,3 +326,24 @@ def test_gateway_uses_mistral_when_anthropic_is_not_configured(test_database, mo
                                            "title": "d"}])
     assert res.route == "mistral" and res.citations and res.citations[0]["document_index"] == 0
     assert "ABCDE1234F" not in json.dumps(sent["body"])  # identifiers redacted before leaving the process
+
+
+def test_gemini_provider_uses_openai_compatible_endpoint(monkeypatch):
+    seen = {}
+
+    def handler(request: httpx.Request):
+        seen["url"], seen["auth"] = str(request.url), request.headers["authorization"]
+        seen["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"answer": "ok"}'}}],
+                                         "usage": {"prompt_tokens": 40, "completion_tokens": 6}})
+    monkeypatch.setattr(ai_settings(), "gemini_api_key", "g-key")
+    monkeypatch.setattr(gemini_provider, "_http", lambda: httpx.Client(transport=httpx.MockTransport(handler)))
+    res = gemini_provider.call(firm_id=uuid.uuid4(), task="explain", system="s", schema={"type": "object"},
+                               messages=[{"role": "user", "content": "x"}])
+    assert seen["url"] == "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+    assert seen["auth"] == "Bearer g-key" and seen["body"]["model"] == ai_settings().gemini_model
+    assert res.route == "gemini" and res.data == {"answer": "ok"}
+    assert res.usage == {"input_tokens": 40, "output_tokens": 6, "cost_micros": 0}  # free tier
+    monkeypatch.setattr(ai_settings(), "gemini_api_key", None)
+    with pytest.raises(AIProviderError):
+        gemini_provider.call(firm_id=uuid.uuid4(), task="ask", system="s", messages=[{"role": "user", "content": "x"}])

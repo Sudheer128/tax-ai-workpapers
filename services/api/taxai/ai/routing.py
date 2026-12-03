@@ -39,6 +39,15 @@ PROVIDERS: dict[str, dict] = {
         "privacy": "Third-party cloud (EU). Identifiers redacted before sending; retention per Mistral terms.",
         "citations": False,
     },
+    "gemini": {
+        "label": "Google Gemini API",
+        "external": True,
+        "quality": "medium-high (measure with evals)",
+        "cost": {"input_usd_per_mtok": 0.0, "output_usd_per_mtok": 0.0, "note": "free tier (rate-limited); paid tier is priced per model"},
+        "latency": "seconds",
+        "privacy": "Third-party cloud. Identifiers redacted before sending. Free-tier data may be used by Google: synthetic data only.",
+        "citations": False,
+    },
     "local": {
         "label": "Self-hosted model endpoint (Ollama-compatible)",
         "external": False,
@@ -60,8 +69,8 @@ PROVIDERS: dict[str, dict] = {
 }
 
 # A route without a deployment key fails fast and the gateway moves to the next one.
-DEFAULT_ALLOWED = ["anthropic", "mistral", "offline"]
-DEFAULT_ROUTES = ["anthropic", "mistral", "offline"]
+DEFAULT_ALLOWED = ["anthropic", "mistral", "gemini", "offline"]
+DEFAULT_ROUTES = ["anthropic", "mistral", "gemini", "offline"]
 
 # Per task: effort (Claude output_config.effort), output budget, streaming.
 TASKS: dict[str, dict] = {
@@ -141,6 +150,8 @@ def provider_available(name: str) -> bool:
         return bool(get_settings().anthropic_api_key)
     if name == "mistral":
         return bool(ai_settings().mistral_api_key)
+    if name == "gemini":
+        return bool(ai_settings().gemini_api_key)
     if name == "local":
         return bool(ai_settings().local_ai_url)
     return name == "offline"

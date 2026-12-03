@@ -185,9 +185,10 @@ def _load_builtin_providers() -> None:
     global _builtins_loaded
     if _builtins_loaded:
         return
-    from taxai.ai import anthropic_provider, local_provider, mistral_provider
+    from taxai.ai import anthropic_provider, gemini_provider, local_provider, mistral_provider
     _providers.setdefault("anthropic", anthropic_provider.call)
     _providers.setdefault("mistral", mistral_provider.call)
+    _providers.setdefault("gemini", gemini_provider.call)
     _providers.setdefault("local", local_provider.call)
     _builtins_loaded = True
 
