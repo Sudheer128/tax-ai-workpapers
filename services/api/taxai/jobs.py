@@ -112,15 +112,25 @@ def run_job(job_id: uuid.UUID, firm_id: uuid.UUID) -> str:
         return "failed"
 
 
+def redis_errors() -> tuple[type[Exception], ...]:
+    import redis
+    return (redis.exceptions.ConnectionError, redis.exceptions.TimeoutError)
+
+
 def worker_loop() -> None:  # pragma: no cover - long-running process
     r = _redis()
     log.info("worker started")
     while True:
         now = time.time()
-        for item in r.zrangebyscore(DELAYED, 0, now):
-            if r.zrem(DELAYED, item):
-                r.lpush(QUEUE, item)
-        got = r.brpop(QUEUE, timeout=2)
+        try:
+            for item in r.zrangebyscore(DELAYED, 0, now):
+                if r.zrem(DELAYED, item):
+                    r.lpush(QUEUE, item)
+            got = r.brpop(QUEUE, timeout=2)
+        except redis_errors() as e:  # a Redis blip (e.g. host under memory pressure) must not kill the worker
+            log.warning("redis unavailable (%s); retrying", type(e).__name__)
+            time.sleep(2)
+            continue
         if not got:
             continue
         msg = json.loads(got[1])
