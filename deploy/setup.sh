@@ -24,7 +24,9 @@ if [ ! -f .env ]; then
   echo ">> writing deploy/.env with fresh secrets"
   ip=$(curl -fsS https://api.ipify.org)
   {
-    echo "SITE_ADDRESS=${SITE_ADDRESS:-${ip//./-}.sslip.io}"
+    site="${SITE_ADDRESS:-${ip//./-}.sslip.io}"
+    echo "SITE_ADDRESS=$site"
+    echo "PUBLIC_URL=https://$site"
     echo "PG_OWNER_PASSWORD=$(openssl rand -hex 24)"
     echo "PG_APP_PASSWORD=$(openssl rand -hex 24)"
     echo "TAXAI_MASTER_KEY=$(openssl rand -base64 32)"

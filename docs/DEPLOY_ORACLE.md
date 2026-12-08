@@ -55,3 +55,13 @@ docker compose -f deploy/docker-compose.yml --profile clamav up -d   # optional 
 ```
 Data lives in Docker volumes (`pgdata`, `files`) and survives restarts and updates.
 Oracle may reclaim an Always Free server that stays almost idle for 7 days; re-running steps 2-4 rebuilds it.
+
+## No Oracle capacity? Free demo on GitHub Codespaces
+Free ARM servers are often "Out of capacity" in Indian regions. Meanwhile the same Docker setup runs in a
+GitHub Codespace (free monthly hours on a personal account, no card; sleeps when idle):
+1. GitHub repo → **Code → Codespaces → Create codespace on main** (2-core, 8 GB).
+2. In its terminal: `bash deploy/codespace.sh` (first build 10-15 minutes).
+3. **Ports** tab → port 80 → right-click → **Port visibility → Public**, then share the
+   `https://<codespace>-80.app.github.dev` address. Before a demo, start the codespace (github.com/codespaces)
+   and run `bash deploy/codespace.sh` again (about a minute).
+

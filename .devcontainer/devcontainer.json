@@ -1,0 +1,12 @@
+{
+  // GitHub Codespaces: runs the whole app (deploy/docker-compose.yml) inside the codespace for demos.
+  // After the codespace starts: bash deploy/codespace.sh, then make port 80 public in the Ports tab.
+  "name": "TaxAI demo",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-22.04",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "forwardPorts": [80],
+  "portsAttributes": { "80": { "label": "TaxAI app", "onAutoForward": "notify" } }
+}

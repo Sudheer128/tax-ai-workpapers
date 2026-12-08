@@ -8,7 +8,7 @@ x-api-env: &api-env
   TAXAI_OWNER_DATABASE_URL: postgresql+psycopg://taxai_owner:${PG_OWNER_PASSWORD}@postgres:5432/taxai
   TAXAI_REDIS_URL: redis://redis:6379/0
   TAXAI_MASTER_KEY: ${TAXAI_MASTER_KEY}
-  TAXAI_WEB_ORIGIN: https://${SITE_ADDRESS}
+  TAXAI_WEB_ORIGIN: ${PUBLIC_URL}
   TAXAI_MFA_DISABLED: ${TAXAI_MFA_DISABLED:-true}
   TAXAI_CLAMAV_REQUIRED: "false"
   TAXAI_CLAMAV_HOST: clamav
