@@ -250,3 +250,18 @@ def test_rule_pack_files_are_valid_drafts():
         assert p["status"] == "draft" and "SME approval required" in p["approval"]["note"]
         assert set(p["kinds"]) == set(rulepacks.KINDS)
         _no_floats(p)
+
+
+def test_form168_subsections_compare_with_the_section():
+    """Form 168 prints '393(1)'; books, Form 16 and AIS say '194J' / '393'. One normalisation for every kind."""
+    assert engine.norm_section("393(1)", {}) == "393" and engine.norm_section("Sec 194-I(a)", {}) == "194I"
+    assert engine.norm_section("SFT-016(SB)", {}) == "SFT016SB"  # information codes keep their qualifier
+    code = "IN-ITA2025-TY2026-27"
+    f168 = [{"id": "a", "date": "2026-05-10", "amount_paise": 1_000_000, "tax_paise": 100_000,
+             "tax_id": "BLRA12345B", "section": "393(1)"}]
+    books = [{"id": "b", "date": "2026-06-30", "amount_paise": 1_000_000, "tax_paise": 100_000,
+              "tax_id": "BLRA12345B", "section": "194J"}]
+    assert engine.match(f168, books, _pack_leg("26as_vs_books", code=code)).summary["matched_exact"] == 1
+    salary = [{**f168[0], "section": "392(1)"}]
+    form16 = [{**books[0], "section": "192", "period": "2026-27-Q1"}]
+    assert engine.match(salary, form16, _pack_leg("form16_vs_26as", code=code)).summary["matched_exact"] == 1

@@ -5,7 +5,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { formatINR, type BBox, type Evidence, type EvidenceRefType } from "@taxai/shared-ts";
+import { formatINR, type BBox, type Evidence, type EvidenceRefType, type SourcePreview } from "@taxai/shared-ts";
 import { api, saveDownload } from "@/lib/api";
 import { useQuery } from "@/lib/hooks";
 import { Badge, Button, ErrorBox, Loading, Modal, cx } from "./ui";
@@ -33,7 +33,23 @@ export function EvidenceProvider({ children }: { children: ReactNode }) {
 
 /** What the viewer needs; a full `Evidence` (GET /evidence/...) or a direct page reference (citations, hints). */
 export type EvidenceViewData = Pick<Evidence, "document_id" | "document_name" | "page_no" | "bbox" | "snippet" | "page_width" | "page_height" | "image_url">
-  & Partial<Pick<Evidence, "available" | "parser_version" | "original_filename">>;
+  & Partial<Pick<Evidence, "available" | "parser_version" | "original_filename" | "preview_url">>;
+
+/** Location prefix the parsers write into snippets: "[row 5 col 2]", "[Sheet!A15]", "[line 9]", "[$.data.x[3]]". */
+export function snippetRef(snippet: string | null | undefined): string | null {
+  if (!snippet?.startsWith("[")) return null;
+  let depth = 0;
+  for (let i = 0; i < snippet.length; i++) {
+    if (snippet[i] === "[") depth++;
+    else if (snippet[i] === "]" && --depth === 0) return snippet.slice(1, i);
+  }
+  return null;
+}
+
+function previewUrlFor(documentId: string, snippet: string | null | undefined): string {
+  const ref = snippetRef(snippet);
+  return `/v1/documents/${encodeURIComponent(documentId)}/source-preview${ref ? `?ref=${encodeURIComponent(ref)}` : ""}`;
+}
 
 function EvidenceView({ target }: { target: EvidenceTarget }) {
   const isRef = "refType" in target;
@@ -41,7 +57,8 @@ function EvidenceView({ target }: { target: EvidenceTarget }) {
     if ("refType" in target) return api.review.evidence(target.refType, target.refId);
     return { document_id: target.documentId, document_name: target.documentName ?? "Source document", page_no: target.pageNo, bbox: target.bbox ?? null,
       snippet: target.snippet ?? null, page_width: null, page_height: null,
-      image_url: target.pageNo ? `/v1/documents/${encodeURIComponent(target.documentId)}/pages/${target.pageNo}/image` : null };
+      image_url: target.pageNo ? `/v1/documents/${encodeURIComponent(target.documentId)}/pages/${target.pageNo}/image` : null,
+      preview_url: target.pageNo ? null : previewUrlFor(target.documentId, target.snippet) };
   }, [JSON.stringify(target)]);
 
   if (ev.loading) return <Loading label="Opening source…" />;
@@ -79,6 +96,11 @@ function EvidenceView({ target }: { target: EvidenceTarget }) {
 
 /** Page image (fetched with the session so it works for cookie and demo bearer auth) with the box overlay. */
 export function PageWithBox({ evidence }: { evidence: EvidenceViewData }) {
+  if (!evidence.image_url && evidence.preview_url) return <SourcePreviewView url={evidence.preview_url} />;
+  return <PageImage evidence={evidence} />;
+}
+
+function PageImage({ evidence }: { evidence: EvidenceViewData }) {
   const [src, setSrc] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [dims, setDims] = useState<{ w: number; h: number } | null>(
@@ -118,6 +140,46 @@ export function PageWithBox({ evidence }: { evidence: EvidenceViewData }) {
             style={{ left: `${(b[0] / dims.w) * 100}%`, top: `${(b[1] / dims.h) * 100}%`, width: `${((b[2] - b[0]) / dims.w) * 100}%`, height: `${((b[3] - b[1]) / dims.h) * 100}%` }} />
         )}
       </div>
+    </div>
+  );
+}
+
+/** CSV / XLSX / JSON / text source: the rows or lines around the evidence location, the exact one highlighted. */
+function SourcePreviewView({ url }: { url: string }) {
+  const p = useQuery<SourcePreview>(() => api.review.sourcePreview(url), [url]);
+  if (p.loading) return <Loading label="Opening source rows…" />;
+  if (p.error) return <ErrorBox error={p.error} title="Could not open the source file" />;
+  const d = p.data!;
+  const mark = "bg-yellow-200/80 outline outline-2 outline-red-600";
+  if (d.kind === "table") return (
+    <div className="space-y-1" data-testid="evidence-source-preview">
+      <p className="text-xs text-slate-600">{d.sheet ? <>Sheet <strong>{d.sheet}</strong> · </> : null}{d.highlight_row ? <>Row {d.highlight_row}{d.highlight_col ? `, column ${d.highlight_col}` : ""} of {d.total_rows}</> : <>First rows of {d.total_rows} (no exact row recorded for this value)</>}</p>
+      <div className="max-h-[60vh] overflow-auto rounded border border-slate-300">
+        <table className="w-full border-collapse font-mono text-xs">
+          <tbody>
+            {d.rows.map((r) => (
+              <tr key={r.n} className={cx(r.highlight ? "bg-yellow-100" : "odd:bg-white even:bg-slate-50", r.gap_after && "border-b-4 border-double border-slate-300")} data-highlight={r.highlight || undefined}>
+                <th scope="row" className="sticky left-0 border-r border-slate-200 bg-slate-100 px-2 py-1 text-right font-normal text-slate-500">{r.n}</th>
+                {r.cells.map((c, i) => <td key={i} className={cx("whitespace-nowrap border-r border-slate-100 px-2 py-1", r.highlight && d.highlight_col === i + 1 && mark)}>{c}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+  if (d.kind === "text") return (
+    <div className="space-y-1" data-testid="evidence-source-preview">
+      <p className="text-xs text-slate-600">{d.highlight_line ? <>Line {d.highlight_line} of {d.total_lines}</> : <>First lines of {d.total_lines} (no exact line recorded for this value)</>}</p>
+      <pre className="max-h-[60vh] overflow-auto rounded border border-slate-300 bg-white p-0 font-mono text-xs">
+        {d.lines.map((l) => <div key={l.n} className={cx("flex gap-3 px-2", l.highlight && mark)} data-highlight={l.highlight || undefined}><span className="w-10 shrink-0 select-none text-right text-slate-400">{l.n}</span><span className="whitespace-pre">{l.text}</span></div>)}
+      </pre>
+    </div>
+  );
+  return (
+    <div className="space-y-1" data-testid="evidence-source-preview">
+      <p className="text-xs text-slate-600">{d.highlight ? <>JSON node <code>{d.breadcrumbs.join(" › ")}</code></> : <>Whole file (no exact node recorded for this value)</>}</p>
+      <pre className={cx("max-h-[60vh] overflow-auto rounded border border-slate-300 p-2 font-mono text-xs", d.highlight ? "bg-yellow-50" : "bg-white")}>{d.text}{d.truncated ? "\n…" : ""}</pre>
     </div>
   );
 }

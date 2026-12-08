@@ -40,6 +40,7 @@ def test_every_pack_generates_with_truth(packs):
                  "invoice", "salary_slip", "rent_receipt", "capital_gains"},
         "multilingual": {"bank_statement", "rent_receipt", "salary_slip"},
         "tampered": {"bank_statement", "form26as", "ais", "gstr2b", "purchase_register"},
+        "income": {"form16", "salary_slip", "form26as", "ais", "tis", "bank_statement", "capital_gains", "rent_receipt"},
     }
     for name, files in packs.items():
         assert files, name
@@ -142,6 +143,23 @@ def test_ais_26as_pack_has_wrong_year_and_labels(packs):
     f168 = next(f for f in generate("ais_26as", fy="2026-27") if f.doc_type == "form26as" and f.filename.endswith(".txt")
                 and not f.truth.get("wrong_year"))
     assert b"Form No. 168" in f168.data and b"Tax Year^2026-27" in f168.data
+
+
+def test_income_pack_recon_labels(packs):
+    files = packs["income"]
+    labels = [lab for f in files for lab in f.truth.get("recon_labels", [])]
+    assert {lab["recon_kind"] for lab in labels} == {"form16_vs_salary_slips", "ais_vs_26as", "tis_vs_ais",
+                                                     "ais_interest_vs_bank", "capital_gains_vs_ais", "rent_vs_hra"}
+    slips = [f for f in files if f.doc_type == "salary_slip"]
+    periods = {f.truth["fields"]["pay_period"] for f in slips}
+    miss, gap = (lab for lab in labels if lab["recon_kind"] == "form16_vs_salary_slips")
+    assert len(slips) == 11 and miss["period"] not in periods and gap["period"] in periods
+    bumped = next(f for f in slips if f.truth["fields"]["pay_period"] == gap["period"])
+    assert bumped.truth["fields"]["tds"] == gap["slip_tax_paise"]
+    # planted truths of the other packs are untouched (the income pack reuses the AIS / 26AS ones)
+    ais = next(f for f in files if f.doc_type == "ais")
+    assert {p["kind"] for p in ais.truth["planted"]} == {"amount_mismatch_vs_26as"}
+    assert b"SFT-017" in ais.data and b"SFT-017" not in next(f for f in packs["ais_26as"] if f.doc_type == "ais").data
 
 
 def test_gst_pack_labels(packs):

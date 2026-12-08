@@ -37,7 +37,7 @@ Everything runs today in sandbox / console / fake modes; the items below are nee
 
 ## Operations
 - Schedule `python -m taxai.retention.scheduler` daily. It enqueues `retention_sweep` per firm and `demo_purge` for demo firms older than 24 h, and deletes the empty tombstone row of purged demo firms. It lists firm ids with the owner DB connection (RLS hides other tenants from the app role); all deletion runs per firm under RLS.
-- Custom domains: the firm publishes `_taxai-verify.<domain>` TXT = the token shown in `GET /v1/firm/branding`, then CNAMEs the domain to the portal host. **Automatic TLS for custom hosts (e.g. Caddy on-demand TLS / CloudFront + ACM) is infrastructure work not done here.** The web app should call `GET /v1/public/branding?domain=<host>` to theme the login page.
+- Custom domains: the firm publishes `_taxai-verify.<domain>` TXT = the token shown in `GET /v1/firm/branding`, then CNAMEs the domain to the portal host. **Automatic TLS for custom hosts (e.g. Caddy on-demand TLS / CloudFront + ACM) is infrastructure work not done here.** The web login/signup/MFA pages call `GET /v1/public/branding?domain=<host>` (set `NEXT_PUBLIC_APP_HOSTS` to our own hostnames so they skip the lookup).
 
 ## Integration notes for other modules
 - `taxai.messaging.service.draft(db, firm_id, actor_id, channel=, recipient=, body=, subject=, engagement_id=, drafted_by_ai=True)` is the only way to create outbound messages (AI outreach drafts, F-043). It never sends.

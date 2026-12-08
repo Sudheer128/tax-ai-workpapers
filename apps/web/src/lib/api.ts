@@ -1,7 +1,9 @@
 "use client";
 import { ApiError, createApiClient, type Download } from "@taxai/shared-ts";
 
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// "same-origin": the web host proxies /v1 to the API (see API_PROXY_TARGET in next.config.ts).
+const configured = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const API_URL = configured === "same-origin" ? "" : configured;
 
 const DEMO_KEY = "taxai_demo_token";
 

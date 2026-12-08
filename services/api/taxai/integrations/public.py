@@ -31,7 +31,7 @@ from taxai.integrations.models import ApiClient, ApiIdempotency
 from taxai.models import Document, Engagement, Workpaper
 from taxai.security import token_hash
 from taxai.tenancy.api import engagement_out
-from taxai.tenancy.service import get_engagement
+from taxai.tenancy.service import get_engagement, require_upload_consent
 
 log = logging.getLogger("taxai.integrations.public")
 
@@ -247,7 +247,7 @@ async def pub_upload(engagement_id: uuid.UUID, request: Request, response: Respo
                      entity_id: uuid.UUID | None = Form(None),
                      idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
                      ac: ApiCtx = Depends(need("documents:write"))):
-    get_engagement(ac, engagement_id)
+    require_upload_consent(ac, get_engagement(ac, engagement_id), "api")
     limit = get_settings().max_upload_mb * 1024 * 1024
     data = await file.read(limit + 1)
     name = file.filename or "upload"

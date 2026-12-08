@@ -4,12 +4,12 @@
 
 Every file is clearly watermarked "SYNTHETIC SAMPLE"; names, PAN/TAN/GSTIN and banks are fictitious (valid format
 only). Output is deterministic for a given (pack, seed, fy). `truth` holds the expected parser output
-(`fields`, `transactions`) plus planted labels (`discrepancies`, `labels`, `planted`, `duplicate_of`, `version_of`,
-`wrong_year`) used by recon / eval / tamper tests.
+(`fields`, `transactions`) plus planted labels (`discrepancies`, `labels`, `planted`, `recon_labels`, `duplicate_of`,
+`version_of`, `wrong_year`) used by recon / eval / tamper tests.
 """
 from taxai.synthetic.types import WATERMARK, SyntheticFile
 
-PACKS = ("demo", "bank_vs_books", "ais_26as", "gst", "eval", "multilingual", "tampered")
+PACKS = ("demo", "bank_vs_books", "ais_26as", "gst", "eval", "multilingual", "tampered", "income")
 
 __all__ = ["generate", "PACKS", "SyntheticFile", "WATERMARK", "write_pack"]
 

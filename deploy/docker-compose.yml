@@ -1,0 +1,84 @@
+# Whole app on one server (e.g. Oracle Cloud Always Free, Ubuntu, arm64 or x86): Caddy (HTTPS) -> web + API,
+# worker, Postgres, Redis. Started by deploy/setup.sh, which writes deploy/.env. See docs/DEPLOY_ORACLE.md.
+name: taxai
+
+x-api-env: &api-env
+  TAXAI_ENV: ${TAXAI_ENV:-demo}
+  TAXAI_DATABASE_URL: postgresql+psycopg://taxai_app:${PG_APP_PASSWORD}@postgres:5432/taxai
+  TAXAI_OWNER_DATABASE_URL: postgresql+psycopg://taxai_owner:${PG_OWNER_PASSWORD}@postgres:5432/taxai
+  TAXAI_REDIS_URL: redis://redis:6379/0
+  TAXAI_MASTER_KEY: ${TAXAI_MASTER_KEY}
+  TAXAI_WEB_ORIGIN: https://${SITE_ADDRESS}
+  TAXAI_MFA_DISABLED: ${TAXAI_MFA_DISABLED:-true}
+  TAXAI_CLAMAV_REQUIRED: "false"
+  TAXAI_CLAMAV_HOST: clamav
+  TAXAI_GEMINI_API_KEY: ${TAXAI_GEMINI_API_KEY:-}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: taxai_owner
+      POSTGRES_PASSWORD: ${PG_OWNER_PASSWORD}
+      POSTGRES_DB: taxai
+      PG_APP_PASSWORD: ${PG_APP_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres-init.sh:/docker-entrypoint-initdb.d/01-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U taxai_owner -d taxai"]
+      interval: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+
+  api:
+    build: { context: .., dockerfile: services/api/Dockerfile }
+    restart: unless-stopped
+    environment: *api-env
+    volumes: [files:/app/services/api/storage]
+    depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 30
+
+  worker:
+    build: { context: .., dockerfile: services/api/Dockerfile }
+    restart: unless-stopped
+    command: ["python", "-m", "taxai.worker"]
+    environment: *api-env
+    volumes: [files:/app/services/api/storage]
+    depends_on: { api: { condition: service_healthy } }
+
+  web:
+    build: { context: .., dockerfile: apps/web/Dockerfile }
+    restart: unless-stopped
+    depends_on: [api]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on: [web, api]
+
+  # Optional virus scanner (about 1 GB RAM): docker compose --profile clamav up -d
+  clamav:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    profiles: [clamav]
+    volumes: [clamdata:/var/lib/clamav]
+
+volumes:
+  pgdata:
+  files:
+  caddydata:
+  clamdata:

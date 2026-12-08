@@ -21,6 +21,7 @@ from sqlalchemy import select
 
 from taxai import audit
 from taxai.deps import Ctx
+from taxai.docai.fields import is_other
 from taxai.integrations.imports import guard, to_csv
 from taxai.integrations.models import ExportRun
 from taxai.integrations.money import paise_to_rupees, paise_to_str
@@ -128,6 +129,8 @@ def collect(db, engagement: Engagement) -> Collected:
     per_doc: dict[uuid.UUID, dict] = {}
     doc_income: dict[uuid.UUID, int] = {}
     for f in fields:
+        if is_other(f.field_key):
+            continue  # generic `other.*` captures are never exported, nor listed as unmapped rejects
         d = docs[f.document_id]
         ref = {"field_id": f.id, "field_key": f.field_key, "document_id": d.id, "document_name": d.original_filename,
                "page_no": f.page_no, "status": f.status}

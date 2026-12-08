@@ -71,8 +71,15 @@ def invite(app, admin: Actor, role: str, client_id: str | None = None) -> Actor:
     return a
 
 
+def give_consent(actor: Actor, client_id: str) -> None:
+    """Client data consent (the upload trust gate); tests that need it missing call the API without this."""
+    r = actor.post(f"/v1/clients/{client_id}/data-consent", json={"accept": True, "statement_version": "2026-12-v1"})
+    assert r.status_code == 200 and r.json()["accepted"], r.text
+
+
 def new_engagement(actor: Actor, fy: str = "2025-26", client_name: str = "Ravi Kumar") -> dict:
     cl = actor.post("/v1/clients", json={"name": client_name, "pan": "ABCPK1234F"}).json()
+    give_consent(actor, cl["id"])
     eng = actor.post("/v1/engagements", json={"client_id": cl["id"], "name": f"ITR {fy}", "financial_year": fy})
     assert eng.status_code == 201, eng.text
     return {"client": cl, "engagement": eng.json()}

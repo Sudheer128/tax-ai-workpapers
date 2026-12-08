@@ -16,7 +16,10 @@ from sqlalchemy.orm import Session
 from taxai.models import Engagement, RulePack
 from taxai.recon.engine import Rules
 
-KINDS = ("bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books")
+KINDS = ("bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books",
+         "form16_vs_salary_slips", "ais_vs_26as", "tis_vs_ais", "ais_interest_vs_bank", "capital_gains_vs_ais",
+         "rent_vs_hra")
+SCOPES = {"left_scope": (None, "bank_named_in_books_ledger"), "right_scope": (None, "income_ledgers")}
 
 
 def packs_dir() -> Path:
@@ -47,8 +50,9 @@ def validate(content: dict) -> None:
             if not leg.get("left") or not leg.get("right"):
                 raise ValueError(f"{kind}: leg needs left and right source kinds")
             leg_rules(content, leg)  # raises on bad values (e.g. float tolerances)
-            if leg.get("left_scope") not in (None, "bank_named_in_books_ledger"):
-                raise ValueError(f"{kind}: unknown left_scope {leg['left_scope']!r}")
+            for key, allowed in SCOPES.items():
+                if leg.get(key) not in allowed:
+                    raise ValueError(f"{kind}: unknown {key} {leg[key]!r}")
 
 
 def leg_rules(content: dict, leg: dict) -> Rules:

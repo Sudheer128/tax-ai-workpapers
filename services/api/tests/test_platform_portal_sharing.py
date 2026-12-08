@@ -1,6 +1,7 @@
 """PLATFORM client portal (F-006) and redacted share links (F-060)."""
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -32,6 +33,9 @@ def test_F006_client_sees_only_authorized_requests_and_own_documents(app, monkey
     assert len(req["outbox_drafts"]) == 1
     ob = admin.get("/v1/outbox", params={"status": "draft"}).json()
     assert ob[0]["recipient"] == asha.email and "Form 16" in ob[0]["body"]
+    # the link must point at a real web route (apps/web/src/app/app/portal/page.tsx)
+    assert "/app/portal" in ob[0]["body"] and "/portal/requests/" not in ob[0]["body"]
+    assert (Path(__file__).resolve().parents[3] / "apps/web/src/app/app/portal/page.tsx").exists()
     other_req = admin.post("/v1/portal/requests", json={"engagement_id": oid, "title": "Bala docs",
                                                          "checklist_item_ids": [_items(admin, oid)["form16"]["id"]]}).json()
     # visibility

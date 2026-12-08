@@ -1,6 +1,7 @@
 """WP V2 acceptance tests: F-030 consolidation, F-038 NL workpaper builder, F-063 template marketplace,
 plus the bank tie-out built-in."""
 import copy
+import json
 import re
 import uuid
 from datetime import date
@@ -149,15 +150,16 @@ def _composed(code="rent_schedule"):
                     {"id": "rent_annual_x12", "label": "Monthly rent x 12 check", "formula": "{rent_total} * 12"}]}]}]}
 
 
-def test_F038_nl_builder_draft_validated_before_save_or_export(app):
-    from taxai.ai.gateway import AIResult, register_offline
+def test_F038_nl_builder_draft_validated_before_save_or_export(app, monkeypatch):
+    from taxai.ai import gateway
+    from taxai.ai.gateway import AIResult
     calls = []
     state = {"draft": _composed()}
 
     def handler(system, messages, schema, documents):
         calls.append(messages[0]["content"])
         return AIResult(data=copy.deepcopy(state["draft"]), model="offline-composer")
-    register_offline("compose_template", handler)
+    monkeypatch.setitem(gateway._offline, "compose_template", handler)
     admin = new_firm(app)
     eid = new_engagement(admin)["engagement"]["id"]
     with seeded(admin.firm_id, eid) as db:
@@ -204,6 +206,38 @@ def test_F038_ai_disabled_returns_503(app):
         f = db.get(Firm, uuid.UUID(admin.firm_id))
         f.settings = {**f.settings, "ai_enabled": False}
     assert admin.post("/v1/templates/compose", json={"description": "rent schedule"}).status_code == 503
+
+
+def test_F038_offline_composer_drafts_valid_templates_without_an_ai_key(app):
+    admin = new_firm(app)
+    cases = {"Bank statement vs books tie-out for FY 2025-26": ("bank_vs_books", {"bank", "ledger"}),
+             "GSTR-2B vs purchase register matching": ("gstr2b_vs_books", {"gstr2b", "purchase"}),
+             "Form 16 TDS vs 26AS": ("form16_vs_26as", {"form16", "26as"}),
+             "Something we have no keywords for": ("bank_vs_books", {"bank", "ledger"})}
+    for text, (recon, kinds) in cases.items():
+        r = admin.post("/v1/templates/compose", json={"description": text})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["route"] == "offline" and body["model"] == "offline-keywords" and body["ai_draft"] is True
+        assert body["validation"]["ok"], body["validation"]
+        blocks = [b for sh in body["draft"]["sheets"] for b in sh["blocks"]]
+        assert any(b["type"] == "exceptions" and b["filter"]["recon_kind"] == [recon] for b in blocks)
+        assert {k for b in blocks if b["type"] == "schedule" for k in b["filter"]["source_kind"]} == kinds
+    r = admin.post("/v1/marketplace/templates", json={"dsl": body["draft"], "visibility": "private", "origin": "ai_draft"})
+    assert r.status_code == 201, r.text
+
+
+def test_F038_invalid_external_draft_falls_back_to_keyword_draft(app, monkeypatch):
+    from taxai.ai.gateway import AIResult
+    from taxai.workpapers import compose as compose_mod
+    bad = {"code": "TDS Schedule", "version": "1", "name": "x", "sheets": [{"name": "S", "blocks": [{"type": "table"}]}]}
+    monkeypatch.setattr(compose_mod.gateway, "complete",
+                        lambda *a, **kw: AIResult(text=json.dumps(bad), data=bad, model="gemini-x", route="gemini"))
+    admin = new_firm(app)
+    body = admin.post("/v1/templates/compose", json={"description": "Schedule of TDS by section from Form 26AS"}).json()
+    assert body["validation"]["ok"] and body["route"] == "offline" and body["model"] == "offline-keywords"
+    assert body["fallback"]["reason"] == "invalid_draft" and body["fallback"]["rejected_route"] == "gemini"
+    assert any(e["path"] == "$.code" for e in body["fallback"]["errors"])
 
 
 # ---------------------------------------------------------------- F-063 marketplace

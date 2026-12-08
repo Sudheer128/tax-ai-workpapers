@@ -12,7 +12,8 @@ from taxai.deps import Ctx, ctx
 from taxai.models import Engagement, Workpaper
 from taxai.storage import store
 from taxai.tenancy.service import get_engagement
-from taxai.workpapers import completeness, compose, engine, inputs, marketplace, rollforward, service, templates
+from taxai.workpapers import (completeness, compose, engine, inputs, marketplace, readiness, rollforward, service,
+                              templates)
 from taxai.workpapers.models import RollForwardItem, WorkpaperReview, WpNote
 
 router = APIRouter(tags=["workpapers"])
@@ -72,6 +73,22 @@ def list_templates(c: Ctx = Depends(ctx)):
     return templates.catalogue(c.db, c.firm_id)
 
 
+@router.get("/engagements/{engagement_id}/workpaper-templates")
+def engagement_templates(engagement_id: uuid.UUID, c: Ctx = Depends(ctx)):
+    """Templates with whether they suit this engagement type and whether its documents can fill them."""
+    _staff(c)
+    eng = get_engagement(c, engagement_id)
+    out = []
+    for t in templates.catalogue(c.db, c.firm_id):
+        try:
+            tpl, _ = templates.resolve(c.db, c.firm_id, t["code"], t.get("version"))
+        except templates.TemplateNotFound:
+            continue
+        out.append({**t, **readiness.check(c.db, eng, tpl)})
+    out.sort(key=lambda t: (not t["applies"], not t["ready"]))
+    return out
+
+
 @router.get("/templates/{code}")
 def read_template(code: str, version: str | None = None, c: Ctx = Depends(ctx)):
     _staff(c)
@@ -117,6 +134,11 @@ def generate(engagement_id: uuid.UUID, body: GenerateIn, c: Ctx = Depends(ctx)):
         raise HTTPException(404, f"template '{body.template_code}' not found")
     except service.TemplateInvalid as e:
         return JSONResponse(status_code=422, content={"detail": "template failed validation", "validation": e.report})
+    except service.NoData as e:
+        return JSONResponse(status_code=409, content={
+            "detail": "this workpaper would be empty: upload the documents it needs first",
+            "reasons": [f"Needs {m} (nothing found in this engagement)" for m in e.check["missing"]],
+            "missing": e.check["missing"]})
     except service.VerificationFailed as e:
         return JSONResponse(status_code=500, content={"detail": "formula verification failed", "verification": e.report})
     return wp_out(c, wp)

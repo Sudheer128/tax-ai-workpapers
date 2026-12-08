@@ -176,6 +176,19 @@ class AISParser(Parser):
         res.warn("summary_only", "AIS summary has category totals only; detail rows come from the AIS JSON/CSV")
 
 
+# TIS category -> code carried in `section`, so tis_vs_ais can total AIS detail rows by the same category
+# (the rule pack maps AIS information codes onto these codes). First match wins; unknown categories get none.
+TIS_CODES = [(r"salary", "TIS-SALARY"), (r"interest.*saving", "TIS-INT-SB"),
+             (r"interest.*(?:deposit|\bfd\b|term)", "TIS-INT-DEP"), (r"interest", "TIS-INT-OTHER"),
+             (r"dividend", "TIS-DIVIDEND"), (r"professional|technical", "TIS-PROF-RECEIPTS"),
+             (r"securities|mutual\s+fund|shares", "TIS-SEC-SALE"), (r"rent", "TIS-RENT"),
+             (r"business|contract", "TIS-BUS-RECEIPTS")]
+
+
+def tis_code(category: str) -> str | None:
+    return next((c for rx, c in TIS_CODES if re.search(rx, category or "", re.I)), None)
+
+
 TIS_SPEC = {"sr": ["Sr No", "Sr. No.", "Sr"], "category": ["Information Category", "Category"],
             "processed": ["Processed Value"], "accepted": ["Accepted Value", "Accepted by Taxpayer"],
             "derived": ["Derived Value"]}
@@ -207,6 +220,7 @@ class TISParser(Parser):
                     continue
                 res.transactions.append(tab_txn(row, source_kind="tis", row_index=len(res.transactions), txn_date=None,
                                                 description=row.text("category"), amount_paise=abs(der), direction="cr",
+                                                section=tis_code(row.text("category")),
                                                 extra={"processed_paise": safe_money(row.get("processed")),
                                                        "accepted_paise": safe_money(row.get("accepted"))}))
         else:
@@ -223,7 +237,7 @@ class TISParser(Parser):
                     continue
                 res.transactions.append(pdf_txn(r, "derived", source_kind="tis", row_index=len(res.transactions),
                                                 txn_date=None, description=r.text("category"), amount_paise=abs(der),
-                                                direction="cr", extra={"processed_paise": safe_money(r.text("processed")),
+                                                direction="cr", section=tis_code(r.text("category")), extra={"processed_paise": safe_money(r.text("processed")),
                                                                        "accepted_paise": safe_money(r.text("accepted"))}))
         for t in res.transactions:
             p = t.extra.get("processed_paise")

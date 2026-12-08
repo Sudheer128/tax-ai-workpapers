@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import { RECON_KINDS, formatINR, type Match, type ReconKind, type ReconRun, type RulePack, type Transaction } from "@taxai/shared-ts";
+import { RECON_KINDS, formatINR, type Match, type ReconAvailability, type ReconKind, type ReconRun, type RulePack, type Transaction } from "@taxai/shared-ts";
 import { api } from "@/lib/api";
 import { useQuery } from "@/lib/hooks";
 import { useEngagement } from "@/lib/engagement";
@@ -14,6 +14,8 @@ export default function Reconciliations() {
   const { can } = useSession();
   const runs = useQuery<ReconRun[]>(() => api.recon.runs(e.id), [e.id]);
   const packs = useQuery<RulePack[]>(() => api.recon.rulePacks(), []);
+  // Which kinds the documents held now can support; the rest say what to upload instead of raising noise.
+  const avail = useQuery<ReconAvailability[]>(() => api.recon.available(e.id), [e.id]);
   const [running, setRunning] = useState<ReconKind | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const [sel, setSel] = useState<string | null>(null);
@@ -22,28 +24,34 @@ export default function Reconciliations() {
   async function run(kind: ReconKind) {
     setRunning(kind); setErr(null);
     try { const r = await api.recon.run(e.id, kind); runs.setData((p) => [r, ...(p ?? [])]); setSel(r.id); }
-    catch (x) { setErr(x); } finally { setRunning(null); }
+    catch (x) { setErr(x); void avail.reload(); } finally { setRunning(null); }
   }
   const latest = (kind: ReconKind) => (runs.data ?? []).filter((r) => r.kind === kind).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
   const selected = (runs.data ?? []).find((r) => r.id === sel);
   const pack = (packs.data ?? []).find((p) => p.tax_year === e.financial_year);
+  const label = (kind: ReconKind) => RECON_KINDS.find((k) => k.kind === kind)?.label ?? kind;
+  const kinds = [...(avail.data ?? [])].sort((a, b) => Number(b.ready) - Number(a.ready));
 
   return (
     <div className="space-y-5">
       <Card title="Run a reconciliation" actions={pack && <span className="text-xs text-slate-700" title={pack.approval_note ?? undefined}>Rule pack <span className="font-mono">{pack.code}</span> v{pack.version} <Badge tone={pack.status === "approved" ? "green" : "amber"}>{pack.status}{pack.sme_approval_required ? " · SME approval pending" : ""}</Badge></span>}>
         <p className="mb-3 text-sm text-slate-700">Matching is deterministic (exact, then tolerance by the year’s rule pack). Re-running on the same inputs gives the same result and the same exception ids.</p>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          {RECON_KINDS.map(({ kind, label }) => {
-            const l = latest(kind);
-            return (
-              <div key={kind} className="rounded-md border border-slate-200 p-3">
-                <p className="text-sm font-semibold text-slate-900">{label}</p>
-                {l ? <p className="mt-1 text-xs text-slate-700">Last run {fmtDateTime(l.created_at)}<br /><button className="underline" onClick={() => setSel(l.id)}>{l.summary.matched} matched</button> · <Link className="underline" href={`${base}/exceptions?recon_kind=${kind}`}>{l.summary.exceptions_open} open of {l.summary.exceptions} exceptions</Link></p> : <p className="mt-1 text-xs text-slate-600">Not run yet</p>}
-                {can("write") && <Button className="mt-2" size="sm" onClick={() => run(kind)} busy={running === kind} disabled={!!running}>{l ? "Re-run" : "Run"}</Button>}
-              </div>
-            );
-          })}
-        </div>
+        {avail.loading && !avail.data ? <Loading /> : avail.error ? <ErrorBox error={avail.error} /> : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {kinds.map(({ kind, ready, missing }) => {
+              const l = latest(kind);
+              return (
+                <div key={kind} className={`rounded-md border p-3 ${ready ? "border-slate-200" : "border-dashed border-slate-200 bg-slate-50"}`} aria-disabled={!ready || undefined}>
+                  <p className={`text-sm font-semibold ${ready ? "text-slate-900" : "text-slate-600"}`}>{label(kind)}</p>
+                  {l ? <p className="mt-1 text-xs text-slate-700">Last run {fmtDateTime(l.created_at)}<br /><button className="underline" onClick={() => setSel(l.id)}>{l.summary.matched} matched</button> · <Link className="underline" href={`${base}/exceptions?recon_kind=${kind}`}>{l.summary.exceptions_open} open of {l.summary.exceptions} exceptions</Link></p> : ready && <p className="mt-1 text-xs text-slate-600">Not run yet</p>}
+                  {ready
+                    ? can("write") && <Button className="mt-2" size="sm" onClick={() => run(kind)} busy={running === kind} disabled={!!running}>{l ? "Re-run" : "Run"}</Button>
+                    : <p className="mt-1 text-xs text-slate-600"><span className="font-medium">Needs:</span> {missing.join("; ")}</p>}
+                </div>
+              );
+            })}
+          </div>
+        )}
         <div className="mt-3"><ErrorBox error={err} title="Reconciliation failed" /></div>
       </Card>
 

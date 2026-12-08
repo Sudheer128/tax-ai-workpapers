@@ -66,6 +66,10 @@ def explain_exception(exception_id: uuid.UUID, c: Ctx = Depends(ctx)):
             raise HTTPException(422, str(err))
         except explain.InvalidExplanation as err:
             raise HTTPException(422, str(err))
+    if out.get("fallback"):
+        audit.record(c.db, c.firm_id, c.user_id, "exception.ai_explanation_rejected", "exception", x.id,
+                     after={"reason": out["fallback"]["reason"], "numbers": out["fallback"]["numbers"],
+                            "route": out["fallback"]["rejected_route"], "replaced_by": "offline"})
     before = x.ai_explanation
     x.ai_explanation = out
     audit.record(c.db, c.firm_id, c.user_id, "exception.ai_explained", "exception", x.id,

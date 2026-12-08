@@ -1,0 +1,14 @@
+**/.venv
+**/node_modules
+**/.next
+**/__pycache__
+**/.pytest_cache
+**/storage
+**/.env
+**/.env.*
+data
+apps/mobile
+apps/web/node_modules
+apps/web/.next
+apps/web/e2e
+.git

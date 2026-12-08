@@ -46,7 +46,7 @@ Critical keys are marked *.
 |---|---|
 | bank_statement | bank_name, account_masked*, ifsc, account_holder, period_from, period_to, opening_balance*, closing_balance*, total_debits, total_credits |
 | ledger | entity_name, ledger_name, period_from, period_to, opening_balance*, closing_balance*, total_debit, total_credit |
-| form16 | employer_name, employer_tan*, employer_pan, employee_name, employee_pan*, assessment_year* (ITA 1961) or tax_year* (ITA 2025), period_from, period_to, gross_salary*, standard_deduction, income_chargeable_salaries, total_taxable_income, tax_payable, tds_part_b, tds_total* |
+| form16 | employer_name, employer_tan*, employer_pan, employee_name, employee_pan*, assessment_year* (ITA 1961) or tax_year* (ITA 2025), period_from, period_to, gross_salary*, standard_deduction, income_chargeable_salaries, total_taxable_income, tax_payable (net tax payable), tds_part_b, tds_total*; Part B: salary_17_1, perquisites_17_2, profits_17_3, exemption_10_5, exemption_10_13a, exemption_10_other, exemption_10_total, salary_current_employer, entertainment_allowance, professional_tax, deductions_16_total, house_property_income, income_other_sources, other_income_reported, gross_total_income, deduction_80c, deduction_80ccc, deduction_80ccd1, deduction_80ccd1b, deduction_80ccd2, deduction_80d, deduction_80e, deduction_80g, deduction_80tta, deduction_80ttb, deduction_via_other, deduction_via_total, tax_on_total_income, rebate_87a, surcharge, health_education_cess, tax_payable_before_relief, relief_89, tax_regime (`old`/`new`, derived from the 115BAC Yes/No) |
 | form26as | pan*, assessee_name, financial_year*, assessment_year or tax_year, form_variant (`form26as`/`form168`), total_tds, total_amount_paid |
 | ais | pan*, assessee_name, financial_year*, assessment_year, `summary.<information code>` (e.g. `summary.TDS-192`) |
 | tis | pan*, assessee_name, financial_year*, assessment_year |
@@ -61,6 +61,13 @@ Critical keys are marked *.
 no spaces). Years are text `YYYY-YY`. `extractor`: `parser` (read from the document, has page/bbox or a cell
 reference in the snippet), `computed` (sum of rows when the document prints no total; snippet starts `computed:`),
 `derived` (from another value, e.g. FY from AY).
+
+Every type: labelled values the typed parser has no key for (`Label: value`, or a two-column `Label   value` line
+on a text-layer page; a two-cell `label, value` row in the first 25 rows of a CSV / XLSX) become
+`other.<slug of label>` (`extractor = generic`, confidence 0.7, never critical, status `auto`; money only for an
+unambiguous amount, date only for a whole-value date, else text; max 60 per document). They are never routed to
+review and are left out of the ITR export, the completeness score, the evidence-coverage KPI and the eval
+metrics. A workpaper template may select an `other.*` key once the firm's data contains it.
 
 ## Transactions (`transactions` rows)
 | source_kind | direction | notes |

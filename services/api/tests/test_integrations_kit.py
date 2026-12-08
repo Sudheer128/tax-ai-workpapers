@@ -4,7 +4,7 @@ import uuid
 import httpx
 import pytest
 
-from helpers import new_engagement, new_firm
+from helpers import give_consent, new_engagement, new_firm
 
 
 def upload(actor, engagement_id: str, filename: str, data: bytes, mime: str = "application/octet-stream") -> dict:
@@ -18,6 +18,7 @@ def upload(actor, engagement_id: str, filename: str, data: bytes, mime: str = "a
 def setup_firm(app, client_name: str = "Ravi Kumar", pan: str = "ABCPK1234F"):
     admin = new_firm(app)
     cl = admin.post("/v1/clients", json={"name": client_name, "pan": pan}).json()
+    give_consent(admin, cl["id"])
     eng = admin.post("/v1/engagements", json={"client_id": cl["id"], "name": "ITR 2025-26", "financial_year": "2025-26"})
     assert eng.status_code == 201, eng.text
     return admin, cl, eng.json()

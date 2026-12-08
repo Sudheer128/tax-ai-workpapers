@@ -2,9 +2,10 @@ import re
 import uuid
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from taxai.deps import Ctx
-from taxai.models import Client, Engagement
+from taxai.models import Client, ClientDataConsent, Engagement, Firm
 
 FY_RE = re.compile(r"^(\d{4})-(\d{2})$")
 
@@ -31,3 +32,37 @@ def get_client(c: Ctx, client_id: uuid.UUID) -> Client:
     if not cl or (c.role == "client" and cl.id != c.client_id):
         raise HTTPException(404, "client not found")
     return cl
+
+
+# ---------------------------------------------------------------- client data consent (3-step journey, step 1)
+
+CONSENT_VERSION = "2026-12-v1"
+CONSENT_STATEMENT = (
+    "I confirm that our firm is authorised by this client to upload and process their documents in this workspace, "
+    "including by the AI providers enabled in Settings > AI, for the engagements we perform for them."
+)
+# Sources where a firm user brings the client's documents in. The client's own portal uploads, and connectors
+# with their own consent record (email/Drive/Outlook), are not gated here.
+CONSENT_SOURCES = {"upload", "mobile", "api"}
+
+
+def consent_required(db, firm_id) -> bool:
+    f = db.get(Firm, firm_id)
+    if f is None or f.is_demo:  # demo firms only ever hold synthetic documents
+        return False
+    return bool((f.settings or {}).get("require_client_consent", True))
+
+
+def active_consent(db, client_id) -> ClientDataConsent | None:
+    return db.scalar(select(ClientDataConsent).where(ClientDataConsent.client_id == client_id,
+                                                     ClientDataConsent.withdrawn_at.is_(None))
+                     .order_by(ClientDataConsent.accepted_at.desc()).limit(1))
+
+
+def require_upload_consent(c: Ctx, engagement: Engagement, source: str) -> None:
+    if c.role == "client" or source not in CONSENT_SOURCES or not consent_required(c.db, c.firm_id):
+        return
+    if active_consent(c.db, engagement.client_id) is None:
+        raise HTTPException(428, {"message": "Confirm that the firm is authorised to process this client's documents "
+                                             "before uploading (client data consent).",
+                                  "code": "client_consent_required", "client_id": str(engagement.client_id)})

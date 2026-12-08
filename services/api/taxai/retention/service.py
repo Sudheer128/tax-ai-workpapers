@@ -14,12 +14,13 @@ from sqlalchemy.orm import Session
 from taxai import audit
 from taxai.models import (
     Base, ChecklistItem, Client, Document, Engagement, Firm, Match, Membership, ReconException, ReconRun, Transaction,
-    Workpaper,
+    UploadSession, Workpaper,
 )
-from taxai.storage import store
+from taxai.storage import store, upload_chunk_key
 
 DEFAULT_RETENTION_DAYS = 2920  # 8 years; Indian tax record-keeping norms. Needs legal/SME confirmation.
 _CORE_HANDLED = {"documents", "checklist_items", "transactions"}
+STALE_UPLOAD_DAYS = 7  # unfinished resumable uploads: chunks are dropped after this
 
 
 def retention_days(db: Session, firm_id: uuid.UUID) -> int:
@@ -90,7 +91,19 @@ def sweep(db: Session, firm_id: uuid.UUID, now: datetime | None = None) -> dict:
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=days)
     ids = [i for (i,) in db.execute(select(Document.id).where(Document.created_at < cutoff))]
     out = purge_documents(db, firm_id, ids, None, f"retention policy: older than {days} days")
-    return {**out, "retention_days": days, "cutoff": cutoff.isoformat()}
+    return {**out, "retention_days": days, "cutoff": cutoff.isoformat(),
+            "stale_uploads_aborted": abort_stale_uploads(db, now)}
+
+
+def abort_stale_uploads(db: Session, now: datetime | None = None) -> int:
+    """Resumable uploads never completed: drop their encrypted chunks (the session row stays as a record)."""
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=STALE_UPLOAD_DAYS)
+    stale = db.scalars(select(UploadSession).where(UploadSession.status == "open", UploadSession.created_at < cutoff)).all()
+    for u in stale:
+        for n in range(u.chunks):
+            _delete_blob(upload_chunk_key(u.firm_id, u.id, n))
+        u.status = "aborted"
+    return len(stale)
 
 
 def erase_client(db: Session, firm_id: uuid.UUID, client_id: uuid.UUID, actor_id: uuid.UUID,

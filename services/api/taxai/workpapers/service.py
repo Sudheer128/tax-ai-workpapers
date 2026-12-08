@@ -21,7 +21,7 @@ from taxai.config import get_settings
 from taxai.hooks import fire
 from taxai.models import Engagement, Firm, User, Workpaper
 from taxai.storage import object_key, store
-from taxai.workpapers import ENGINE_VERSION, binder, dsl, engine, inputs, templates, verify, xlsx
+from taxai.workpapers import ENGINE_VERSION, binder, dsl, engine, inputs, readiness, templates, verify, xlsx
 from taxai.workpapers.engine import rupees
 from taxai.workpapers.models import WorkpaperReview
 
@@ -41,6 +41,13 @@ class WorkflowError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+class NoData(Exception):
+    """Every schedule of the template would be empty for this engagement."""
+    def __init__(self, check: dict):
+        super().__init__("no data for this template")
+        self.check = check
 
 
 class TemplateInvalid(Exception):
@@ -178,7 +185,12 @@ def generate(db: Session, firm_id: uuid.UUID, engagement_id: uuid.UUID, template
     report = dsl.validate(tpl, known_field_keys=known_field_keys(db))
     if not report["ok"]:
         raise TemplateInvalid(report)
+    data = readiness.check(db, eng, tpl)
+    if not data["ready"]:
+        raise NoData(data)
     meta = {"code": tpl["code"], "version": tpl["version"], "dsl_hash": templates.dsl_hash(tpl), "source": source}
+    if data["empty_sections"]:
+        meta["empty_sections"] = data["empty_sections"]
     return create_workpaper(db, firm_id, eng, {"builder": "dsl", "template": tpl}, tpl["code"], tpl["version"], meta,
                             actor_id)
 

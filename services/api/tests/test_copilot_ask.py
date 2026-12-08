@@ -1,10 +1,13 @@
 """F-031 / AI-05 Ask your documents: cited answers or explicit abstention (T-005), engagement-scoped retrieval."""
 import re
+import uuid
 
 from helpers import invite, new_engagement, new_firm
 from test_ai_fixtures import seed_document, seed_field
 from taxai.ai import gateway
 from taxai.ai.gateway import AIResult
+from taxai.db import tenant_session
+from taxai.models import Document
 
 FORM16_P1 = "FORM 16 PART A\nCertificate under section 203\nEmployer TAN: MUMA12345B\nAssessment year 2026-27"
 FORM16_P2 = ("FORM 16 PART B\nGross salary: 18,50,000.00\nStandard deduction: 75,000.00\n"
@@ -109,3 +112,15 @@ def test_AI05_rejected_documents_and_client_portal_excluded(app):
     assert body["abstained"] is True and body["model_called"] is False
     cl = invite(app, a, "client", client_id=e["client"]["id"])
     assert cl.post(f"/v1/engagements/{eid}/ask", json={"question": "LIC premium?"}).status_code == 403
+
+
+def test_AI05_only_reviewed_documents_are_searched(app):
+    a = new_firm(app)
+    eid = new_engagement(a)["engagement"]["id"]
+    doc = seed_document(a, eid, "lic.pdf", ["LIC premium paid: 50,000.00"], status="needs_review")
+    body = a.post(f"/v1/engagements/{eid}/ask", json={"question": "How much LIC premium was paid?"}).json()
+    assert body["abstained"] is True and body["model_called"] is False and body["unreviewed_documents_skipped"] == 1
+    with tenant_session(uuid.UUID(a.firm_id)) as db:
+        db.get(Document, uuid.UUID(doc)).status = "ready"  # reviewer finished the document
+    body = a.post(f"/v1/engagements/{eid}/ask", json={"question": "How much LIC premium was paid?"}).json()
+    assert body["abstained"] is False and "50,000.00" in body["answer"] and body["unreviewed_documents_skipped"] == 0

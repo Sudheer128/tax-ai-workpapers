@@ -102,13 +102,7 @@ def check_numbers(data: dict, evidence: dict) -> None:
         raise NumericInconsistency(bad)
 
 
-def explain(db, firm_id, exc: ReconException, actor_id) -> dict:
-    evidence, labelled = build_evidence(db, exc)
-    if not evidence["evidence"]:
-        raise InvalidExplanation("exception has no evidence rows to explain")
-    res = gateway.complete(firm_id, "explain", system=SYSTEM, schema=SCHEMA, db=db,
-                           messages=evidence_message("Explain this exception.", evidence))
-    data = res.data if isinstance(res.data, dict) else {}
+def _validate(data: dict, evidence: dict, labelled: dict) -> list[dict]:
     if not data.get("hypotheses"):
         raise InvalidExplanation("explanation had no hypotheses")
     check_numbers(data, evidence)
@@ -118,6 +112,31 @@ def explain(db, firm_id, exc: ReconException, actor_id) -> dict:
         if not refs:
             raise InvalidExplanation("every hypothesis must cite evidence rows")
         hyps.append({"text": h["hypothesis"], "likelihood": h.get("likelihood", "medium"), "citations": refs})
+    return hyps
+
+
+def explain(db, firm_id, exc: ReconException, actor_id) -> dict:
+    """A model answer that fails the checks is never shown. When it came from an external model, the reviewer
+    gets the rule-based narration instead (with `fallback` saying why); offline failures still raise."""
+    evidence, labelled = build_evidence(db, exc)
+    if not evidence["evidence"]:
+        raise InvalidExplanation("exception has no evidence rows to explain")
+    messages = evidence_message("Explain this exception.", evidence)
+    res = gateway.complete(firm_id, "explain", system=SYSTEM, schema=SCHEMA, db=db, messages=messages)
+    fallback = None
+    try:
+        hyps = _validate(res.data if isinstance(res.data, dict) else {}, evidence, labelled)
+        data = res.data
+    except (NumericInconsistency, InvalidExplanation) as err:
+        if res.route in ("", "offline"):
+            raise
+        fallback = {"reason": "numeric_inconsistency" if isinstance(err, NumericInconsistency) else "invalid_explanation",
+                    "detail": str(err), "rejected_route": res.route, "rejected_model": res.model,
+                    "numbers": getattr(err, "numbers", [])}
+        res = offline_explain(SYSTEM, messages, SCHEMA, None)
+        res.route = "offline"
+        data = res.data
+        hyps = _validate(data, evidence, labelled)
     used = sorted({r for h in hyps for r in h["citations"]}, key=lambda s: int(s[1:]))
     citations = [{"label": lbl, "txn_id": str(labelled[lbl].id), "document_id": str(labelled[lbl].document_id),
                   "page_no": labelled[lbl].page_no, "bbox": labelled[lbl].bbox, "snippet": labelled[lbl].description}
@@ -127,7 +146,7 @@ def explain(db, firm_id, exc: ReconException, actor_id) -> dict:
         "citations": citations, "draft": True, "status": "draft", "label": "AI draft - reviewer approval required",
         "numeric_check": "passed", "evidence_hash": hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest(),
         "model": res.model, "route": res.route, "generated_at": datetime.now(timezone.utc).isoformat(),
-        "generated_by": str(actor_id),
+        "generated_by": str(actor_id), "fallback": fallback,
     }
 
 

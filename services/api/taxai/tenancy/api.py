@@ -2,13 +2,15 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
 from taxai import audit
+from taxai.checklist.templates import ALIASES as ENGAGEMENT_TYPES
 from taxai.deps import Ctx, ctx
-from taxai.models import Client, Engagement, Entity, FeatureFlag, Firm, Membership, User
-from taxai.tenancy.service import get_client, get_engagement, tax_law_for
+from taxai.models import Client, ClientDataConsent, Engagement, Entity, FeatureFlag, Firm, Membership, User, utcnow
+from taxai.tenancy.service import (CONSENT_STATEMENT, CONSENT_VERSION, active_consent, consent_required, get_client,
+                                   get_engagement, tax_law_for)
 
 router = APIRouter(tags=["workspace"])
 
@@ -35,12 +37,27 @@ class EngagementIn(BaseModel):
     engagement_type: str = "income_tax"
     prior_engagement_id: uuid.UUID | None = None
 
+    @field_validator("engagement_type")
+    @classmethod
+    def _known_type(cls, v: str) -> str:
+        # An unknown type would silently get an empty checklist and no templates.
+        v = v.strip().lower()
+        if v not in ENGAGEMENT_TYPES:
+            raise ValueError(f"unknown engagement type '{v}'; use one of {sorted(ENGAGEMENT_TYPES)}")
+        return v
+
 
 class SettingsIn(BaseModel):
     four_eyes: bool | None = None
     ai_enabled: bool | None = None
     require_mfa: bool | None = None
     retention_days: int | None = Field(default=None, ge=30, le=3650)
+    require_client_consent: bool | None = None
+
+
+class ConsentIn(BaseModel):
+    accept: bool
+    statement_version: str | None = None
 
 
 def client_out(cl: Client) -> dict:
@@ -90,6 +107,43 @@ def create_entity(client_id: uuid.UUID, body: EntityIn, c: Ctx = Depends(ctx)):
     c.db.flush()
     audit.record(c.db, c.firm_id, c.user_id, "entity.created", "entity", e.id, after=body.model_dump())
     return {"id": str(e.id)}
+
+
+def consent_out(c: Ctx, client_id: uuid.UUID) -> dict:
+    cur = active_consent(c.db, client_id)
+    return {"client_id": str(client_id), "required": consent_required(c.db, c.firm_id), "accepted": cur is not None,
+            "statement": CONSENT_STATEMENT, "statement_version": CONSENT_VERSION,
+            "accepted_by": str(cur.accepted_by) if cur and cur.accepted_by else None,
+            "accepted_at": cur.accepted_at.isoformat() if cur else None,
+            "accepted_version": cur.statement_version if cur else None}
+
+
+@router.get("/clients/{client_id}/data-consent")
+def read_consent(client_id: uuid.UUID, c: Ctx = Depends(ctx)):
+    get_client(c, client_id)
+    return consent_out(c, client_id)
+
+
+@router.post("/clients/{client_id}/data-consent")
+def record_consent(client_id: uuid.UUID, body: ConsentIn, c: Ctx = Depends(ctx)):
+    c.require("write")
+    get_client(c, client_id)
+    cur = active_consent(c.db, client_id)
+    if body.accept:
+        if body.statement_version != CONSENT_VERSION:
+            raise HTTPException(422, f"statement_version must be '{CONSENT_VERSION}' (read the current statement first)")
+        if cur is None:
+            row = ClientDataConsent(firm_id=c.firm_id, client_id=client_id, statement_version=CONSENT_VERSION,
+                                    accepted_by=c.user_id)
+            c.db.add(row)
+            c.db.flush()
+            audit.record(c.db, c.firm_id, c.user_id, "client.data_consent_given", "client", client_id,
+                         after={"statement_version": CONSENT_VERSION})
+    elif cur is not None:
+        cur.withdrawn_at = utcnow()
+        audit.record(c.db, c.firm_id, c.user_id, "client.data_consent_withdrawn", "client", client_id)
+    c.db.flush()
+    return consent_out(c, client_id)
 
 
 @router.get("/engagements")

@@ -39,10 +39,13 @@ MAX_TEMPLATE_BYTES = 200_000
 MAX_TEXT = 300
 FORMULA_CHARS = ("=", "+", "-", "@", "\t", "\r")
 
-SOURCE_KINDS = {"bank", "ledger", "ais", "tis", "26as", "form16", "gstr2b", "purchase", "sales", "invoice"}
+SOURCE_KINDS = {"bank", "ledger", "ais", "tis", "26as", "form16", "gstr2b", "purchase", "sales", "invoice",
+                "salary_slip", "rent_receipt", "capital_gains"}
 DOC_TYPES = {"bank_statement", "ledger", "form16", "ais", "tis", "form26as", "gstr2b", "purchase_register",
              "sales_register", "invoice", "salary_slip", "capital_gains", "rent_receipt", "investment_proof", "other"}
-RECON_KINDS = {"bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books"}
+RECON_KINDS = {"bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books",
+               "form16_vs_salary_slips", "ais_vs_26as", "tis_vs_ais", "ais_interest_vs_bank", "capital_gains_vs_ais",
+               "rent_vs_hra"}
 FIELD_STATUSES = {"auto", "needs_review", "confirmed", "corrected"}
 EXC_STATUSES = {"open", "resolved", "waived", "obsolete"}  # obsolete: no longer occurs on rerun (RECON)
 SEVERITIES = {"low", "medium", "high", "critical"}
@@ -66,12 +69,20 @@ FIELD_FILTERS = {"field_key": None, "doc_type": DOC_TYPES, "status": FIELD_STATU
 EXC_FILTERS = {"recon_kind": RECON_KINDS, "status": EXC_STATUSES, "severity": SEVERITIES}
 
 # Canonical extracted-field keys the parsers produce (DOCAI-A, docs/open-items/parsers.md). Unknown keys fail
-# "fields exist". Keys already present in the firm's data (e.g. AIS `summary.<code>`) are accepted as well.
+# "fields exist". Keys already present in the firm's data (e.g. AIS `summary.<code>`, generic `other.<label>`
+# captures) are accepted as well; an `other.*` key no document has produced yet is unknown.
 FIELD_KEYS = {
     # Form 16
     "employer_name", "employer_tan", "employer_pan", "employee_name", "employee_pan", "assessment_year", "tax_year",
     "period_from", "period_to", "gross_salary", "standard_deduction", "income_chargeable_salaries",
     "total_taxable_income", "tax_payable", "tds_part_b", "tds_total",
+    # Form 16 Part B (also deduction_80c ... deduction_80ttb, professional_tax, house_property_income and
+    # income_other_sources below)
+    "salary_17_1", "perquisites_17_2", "profits_17_3", "exemption_10_5", "exemption_10_13a", "exemption_10_other",
+    "exemption_10_total", "salary_current_employer", "entertainment_allowance", "deductions_16_total",
+    "other_income_reported", "gross_total_income", "deduction_80ccc", "deduction_80ccd1", "deduction_80ccd2",
+    "deduction_80e", "deduction_via_other", "deduction_via_total", "tax_on_total_income", "rebate_87a", "surcharge",
+    "health_education_cess", "tax_payable_before_relief", "relief_89", "tax_regime",
     # salary slip
     "pay_period", "basic", "hra", "special_allowance", "gross_earnings", "provident_fund", "professional_tax", "tds",
     "total_deductions", "net_pay",

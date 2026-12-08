@@ -2,20 +2,21 @@
 import hashlib
 import uuid
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from taxai import audit
 from taxai.config import get_settings
 from taxai.deps import Ctx, ctx
+from taxai.documents import preview
 from taxai.documents.scanning import ScanError, scan
 from taxai.hooks import fire
 from taxai.jobs import enqueue
-from taxai.models import Document, ExtractedField, Page
-from taxai.storage import object_key, store
-from taxai.tenancy.service import get_engagement
+from taxai.models import Document, ExtractedField, Page, UploadSession
+from taxai.storage import object_key, store, upload_chunk_key
+from taxai.tenancy.service import get_engagement, require_upload_consent
 
 router = APIRouter(tags=["documents"])
 
@@ -71,9 +72,10 @@ async def upload(engagement_id: uuid.UUID, files: list[UploadFile] = File(...), 
                  entity_id: uuid.UUID | None = Form(None), c: Ctx = Depends(ctx)):
     if not (c.can("write") or c.can("client_portal")):
         raise HTTPException(403, "not allowed to upload")
-    get_engagement(c, engagement_id)
+    e = get_engagement(c, engagement_id)
     if source not in SOURCES:
         raise HTTPException(422, "unknown source")
+    require_upload_consent(c, e, source)
     fire("before_upload", c, engagement_id, len(files))  # usage limits (F-055) may refuse here
     limit = get_settings().max_upload_mb * 1024 * 1024
     results = []
@@ -88,6 +90,116 @@ async def upload(engagement_id: uuid.UUID, files: list[UploadFile] = File(...), 
         except ScanError as e:
             results.append({"filename": name, "ok": False, "error": str(e)})
     return {"results": results}
+
+
+# ---------------------------------------------------------------- resumable upload (F-003, F-005)
+# Large files or flaky connections: create a session, PUT chunks at the server's `received` offset, and after a
+# dropped connection GET the session to resume from where it stopped. Chunks are stored encrypted; `complete`
+# runs the same intake (scan, dedupe, process) as a normal upload.
+
+CHUNK_SIZE = 4 * 1024 * 1024
+MAX_CHUNK = 8 * 1024 * 1024
+
+
+class UploadSessionIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=400)
+    size_bytes: int = Field(gt=0)
+    source: str = "upload"
+    entity_id: uuid.UUID | None = None
+
+
+def session_out(u: UploadSession) -> dict:
+    return {"id": str(u.id), "engagement_id": str(u.engagement_id), "filename": u.filename, "size_bytes": u.size_bytes,
+            "received": u.received, "chunk_size": CHUNK_SIZE, "status": u.status,
+            "document_id": str(u.document_id) if u.document_id else None}
+
+
+def _session(c: Ctx, upload_id: uuid.UUID, lock: bool = False) -> UploadSession:
+    q = select(UploadSession).where(UploadSession.id == upload_id)
+    u = c.db.scalar(q.with_for_update() if lock else q)
+    if not u:
+        raise HTTPException(404, "upload not found")
+    get_engagement(c, u.engagement_id)
+    return u
+
+
+def _drop_chunks(u: UploadSession) -> None:
+    for n in range(u.chunks):
+        store().delete(upload_chunk_key(u.firm_id, u.id, n))
+
+
+@router.post("/engagements/{engagement_id}/uploads", status_code=201)
+def start_upload(engagement_id: uuid.UUID, body: UploadSessionIn, c: Ctx = Depends(ctx)):
+    if not (c.can("write") or c.can("client_portal")):
+        raise HTTPException(403, "not allowed to upload")
+    e = get_engagement(c, engagement_id)
+    if body.source not in SOURCES:
+        raise HTTPException(422, "unknown source")
+    require_upload_consent(c, e, body.source)
+    limit_mb = get_settings().max_upload_mb
+    if body.size_bytes > limit_mb * 1024 * 1024:
+        raise HTTPException(413, f"file larger than {limit_mb} MB")
+    fire("before_upload", c, engagement_id, 1)
+    u = UploadSession(firm_id=c.firm_id, engagement_id=engagement_id, filename=body.filename, size_bytes=body.size_bytes,
+                      source=body.source, entity_id=body.entity_id, created_by=c.user_id)
+    c.db.add(u)
+    c.db.flush()
+    return session_out(u)
+
+
+@router.get("/uploads/{upload_id}")
+def upload_status(upload_id: uuid.UUID, c: Ctx = Depends(ctx)):
+    return session_out(_session(c, upload_id))
+
+
+@router.put("/uploads/{upload_id}/chunk")
+async def upload_chunk(upload_id: uuid.UUID, offset: int, request: Request, c: Ctx = Depends(ctx)):
+    u = _session(c, upload_id, lock=True)
+    if u.status != "open":
+        raise HTTPException(409, f"upload is {u.status}")
+    if offset != u.received:
+        # e.g. a retried chunk that already arrived: the client resumes from `received`
+        raise HTTPException(409, {"message": "offset does not match the bytes received", "received": u.received})
+    data = await request.body()
+    if not data or len(data) > MAX_CHUNK:
+        raise HTTPException(422, f"chunk must be 1 byte to {MAX_CHUNK // (1024 * 1024)} MB")
+    if u.received + len(data) > u.size_bytes:
+        raise HTTPException(422, "chunk goes past the declared file size")
+    store().put(upload_chunk_key(u.firm_id, u.id, u.chunks), data)
+    u.received += len(data)
+    u.chunks += 1
+    return session_out(u)
+
+
+@router.post("/uploads/{upload_id}/complete")
+def complete_upload(upload_id: uuid.UUID, c: Ctx = Depends(ctx)):
+    u = _session(c, upload_id, lock=True)
+    if u.status == "complete" and u.document_id:
+        return {"filename": u.filename, "ok": True, "document": doc_out(c.db.get(Document, u.document_id))}
+    if u.status != "open":
+        raise HTTPException(409, f"upload is {u.status}")
+    if u.received != u.size_bytes:
+        raise HTTPException(409, {"message": "upload incomplete", "received": u.received, "size_bytes": u.size_bytes})
+    data = b"".join(store().get(upload_chunk_key(u.firm_id, u.id, n)) for n in range(u.chunks))
+    try:
+        with c.db.begin_nested():
+            d = ingest(c, u.engagement_id, u.filename, data, u.source, u.entity_id)
+        u.status, u.document_id = "complete", d.id
+        result = {"filename": u.filename, "ok": True, "document": doc_out(d)}
+    except ScanError as e:
+        u.status = "aborted"
+        result = {"filename": u.filename, "ok": False, "error": str(e)}
+    _drop_chunks(u)
+    return result
+
+
+@router.delete("/uploads/{upload_id}")
+def abort_upload(upload_id: uuid.UUID, c: Ctx = Depends(ctx)):
+    u = _session(c, upload_id, lock=True)
+    if u.status == "open":
+        _drop_chunks(u)
+        u.status = "aborted"
+    return session_out(u)
 
 
 @router.get("/engagements/{engagement_id}/documents")
@@ -115,6 +227,24 @@ def download(document_id: uuid.UUID, c: Ctx = Depends(ctx)):
     audit.record(c.db, c.firm_id, c.user_id, "document.downloaded", "document", d.id)
     return Response(store().get(d.storage_key), media_type=d.mime,
                     headers={"Content-Disposition": f'attachment; filename="{d.generated_name or d.original_filename}"'})
+
+
+PAGED_MIME = ("application/pdf", "image/")
+
+
+@router.get("/documents/{document_id}/source-preview")
+def source_preview(document_id: uuid.UUID, ref: str | None = None, c: Ctx = Depends(ctx)):
+    """Rows / lines around an evidence location for CSV, XLSX, JSON and text files (no page image)."""
+    d = get_document(c, document_id)
+    if d.status == "rejected":
+        raise HTTPException(410, "rejected documents are not retained")
+    if (d.mime or "").startswith(PAGED_MIME):
+        raise HTTPException(409, "this document has page images; open the page instead")
+    try:
+        out = preview.build(d.mime, d.original_filename, store().get(d.storage_key), ref)
+    except (ValueError, UnicodeDecodeError) as e:
+        raise HTTPException(422, f"cannot preview this file: {e}")
+    return {"document_id": str(d.id), "document_name": d.generated_name or d.original_filename, "ref": ref, **out}
 
 
 @router.get("/documents/{document_id}/pages")

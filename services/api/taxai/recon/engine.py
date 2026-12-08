@@ -13,6 +13,10 @@ Passes, in order (each row is used at most once):
 4. leftovers  - `missing_*` exceptions. Text similarity (rapidfuzz) only ranks suggested candidates here and
                 in ambiguous lists; it never creates a match.
 
+Totals comparisons (Form 16 vs salary slips, interest, capital gains, rent vs HRA) use the same passes on rows
+aggregated by `aggregate_by` (e.g. period = "year": one row per side per financial year). `net_of_tax` compares
+a side net of its tax (bank credits are interest net of TDS); `informational` keeps every exception at "low".
+
 Determinism (T-004): rows are fingerprinted by content (not database id), sorted by content, and every
 exception's `stable_key` is a hash of the fingerprints of the rows involved, so a rerun on the same inputs (even
 after a re-parse that changes row ids) gives the same keys and totals.
@@ -32,13 +36,17 @@ from rapidfuzz import fuzz, utils
 
 from taxai.recon.money import fmt_inr, to_paise_int
 
-ENGINE_VERSION = "recon-1.0.0"
+ENGINE_VERSION = "recon-1.1.0"
 KEY_SCHEME = "k1"  # bump only if stable_key composition changes (it would reset carried-over resolutions)
 
 DIRECTIONS = {"any", "same", "opposite"}
-PERIODS = {None, "month", "quarter"}
+PERIODS = {None, "month", "quarter", "year"}
+SIDES = {None, "left", "right"}
 NORMALIZERS = {"basic", "invoice"}
 FIELDS = {"reference", "tax_id", "section", "counterparty", "period"}
+# Leg keys read by the service (which rows to load and how), not by the engine.
+LEG_KEYS = {"left", "right", "optional", "description", "left_scope", "right_scope", "left_amount_field",
+            "right_amount_field", "left_counterparty_field", "right_counterparty_field"}
 
 
 # ---------------------------------------------------------------- rules
@@ -76,6 +84,8 @@ class Rules:
                                                     "medium_paise": 1_000_000})
     similarity_min: int = 60
     max_candidates: int = 5
+    net_of_tax: str | None = None  # "left" | "right": that side's amount is compared net of its tax_paise
+    informational: bool = False  # exceptions are notes for the reviewer, never above "low"
 
     @classmethod
     def coerce(cls, rules: Rules | Mapping) -> Rules:
@@ -83,7 +93,7 @@ class Rules:
             r = rules
         else:
             known = {f for f in cls.__dataclass_fields__}
-            unknown = set(rules) - known - {"left", "right", "optional", "description", "left_scope"}
+            unknown = set(rules) - known - LEG_KEYS
             if unknown:
                 raise ValueError(f"unknown rule keys: {sorted(unknown)}")
             kw = {k: v for k, v in rules.items() if k in known}
@@ -109,7 +119,12 @@ class Rules:
         if self.direction not in DIRECTIONS:
             raise ValueError(f"direction must be one of {sorted(DIRECTIONS)}")
         if self.period not in PERIODS:
-            raise ValueError("period must be null, 'month' or 'quarter'")
+            raise ValueError("period must be null, 'month', 'quarter' or 'year'")
+        if self.net_of_tax not in SIDES:
+            raise ValueError("net_of_tax must be null, 'left' or 'right'")
+        for flt in (self.left_filter, self.right_filter):
+            if "description_matches" in flt:
+                re.compile(flt["description_matches"])  # raises on a bad pattern
         if self.reference_normalizer not in NORMALIZERS:
             raise ValueError(f"reference_normalizer must be one of {sorted(NORMALIZERS)}")
         for k in (*self.key_fields, *self.mismatch_keys, *self.mismatch_fallback_keys, *self.aggregate_by,
@@ -168,7 +183,15 @@ def norm_reference(s, how: str = "basic") -> str | None:
     return "".join(tokens) or None
 
 
+# A numbered section followed by sub-clauses: "393(1)", "Sec 194-I(a)", "393 (1)(b)". The sub-clause is dropped so
+# Form 168 rows compare with the section (and its aliases); codes such as "SFT-016(SB)" are not numbered sections.
+_SUBSECTION = re.compile(r"^\s*((?:sec(?:tion)?\.?|u/s)?\s*\d+[A-Za-z-]*)\s*\(.*$", re.I)
+
+
 def norm_section(s, aliases: Mapping) -> str | None:
+    """'Sec 194A' -> '194A'; '393(1)' -> '393'; then mapped through the rule pack's `section_aliases`."""
+    if s is not None and (m := _SUBSECTION.match(str(s))):
+        s = m.group(1)
     v = _alnum_upper(s)
     if not v:
         return None
@@ -177,6 +200,12 @@ def norm_section(s, aliases: Mapping) -> str | None:
             v = v[len(p):]
             break
     return _alnum_upper(aliases.get(v, v)) if aliases else v
+
+
+def fy_year(d: date) -> str:
+    """Indian financial year: date(2026, 2, 1) -> '2025-26'."""
+    start = d.year if d.month >= 4 else d.year - 1
+    return f"{start}-{(start + 1) % 100:02d}"
 
 
 def fy_quarter(d: date) -> str:
@@ -192,11 +221,14 @@ _MONTHS = {m: i for i, m in enumerate(["JAN", "FEB", "MAR", "APR", "MAY", "JUN",
 
 def norm_period(raw, d: date | None, how: str | None) -> str | None:
     """Normalise an explicit period ('062025', '06-2025', '2025-06', 'Jun-2025', '2025-26-Q1') or derive it
-    from the row date. Month periods -> 'YYYY-MM'; quarter periods -> 'YYYY-YY-Qn'."""
+    from the row date. Month periods -> 'YYYY-MM'; quarter periods -> 'YYYY-YY-Qn'; year periods -> 'YYYY-YY'
+    (financial year)."""
     if how is None:
         return None
     if raw:
         s = str(raw).strip().upper()
+        if how == "year" and re.fullmatch(r"\d{4}-\d{2}(?:-Q[1-4])?", s) and int(s[5:7]) == (int(s[:4]) + 1) % 100:
+            return s[:7]
         if re.fullmatch(r"\d{4}-\d{2}-Q[1-4]", s):
             if how == "quarter":
                 return s
@@ -211,10 +243,10 @@ def norm_period(raw, d: date | None, how: str | None) -> str | None:
             raise ValueError(f"unrecognised period {raw!r}")
         if not 1 <= mm <= 12:
             raise ValueError(f"unrecognised period {raw!r}")
-        return f"{yyyy}-{mm:02d}" if how == "month" else fy_quarter(date(yyyy, mm, 1))
+        d = date(yyyy, mm, 1)
     if d is None:
         return None
-    return f"{d.year}-{d.month:02d}" if how == "month" else fy_quarter(d)
+    return f"{d.year}-{d.month:02d}" if how == "month" else fy_quarter(d) if how == "quarter" else fy_year(d)
 
 
 def _as_date(v) -> date | None:
@@ -239,6 +271,8 @@ def _passes(row: Row, flt: Mapping) -> bool:
     if "section_in" in flt and row.section not in set(flt["section_in"]):
         return False
     if "direction_in" in flt and row.direction not in set(flt["direction_in"]):
+        return False
+    if "description_matches" in flt and not re.search(flt["description_matches"], row.description or "", re.I):
         return False
     return True
 
@@ -274,6 +308,8 @@ def _prepare(raw_rows: Iterable, side: str, rules: Rules) -> list[Row]:
         )
         if r.amount_paise < 0:  # signed input: sign becomes direction (cr = money in)
             r.amount_paise, r.direction = -r.amount_paise, "dr" if r.direction in (None, "cr") else "cr"
+        if rules.net_of_tax == ("left" if side == "L" else "right") and r.tax_paise:
+            r.amount_paise -= r.tax_paise  # e.g. AIS gross interest vs the bank credit net of TDS
         r.ref_norm = norm_reference(r.reference, rules.reference_normalizer)
         if not _passes(r, rules.left_filter if side == "L" else rules.right_filter):
             continue
@@ -447,6 +483,8 @@ class _Engine:
                                      list(a.members), list(b.members), a.fingerprint, b.fingerprint, why))
 
     def _severity(self, amount: int, floor: str = "low") -> str:
+        if self.rules.informational:
+            return "low"
         s = self.rules.severity
         order = ["low", "medium", "high", "critical"]
         lvl = ("critical" if amount >= s.get("critical_paise", 10**18) else
@@ -485,7 +523,8 @@ class _Engine:
              why: str, details: dict, floor: str = "low") -> None:
         for r in rows:
             self.used.add(r.fingerprint)
-        details = {**details, "left_members": list(left.members) if left else [],
+        details = {**details, **({"informational": True} if self.rules.informational else {}),
+                   "left_members": list(left.members) if left else [],
                    "right_members": list(right.members) if right else [],
                    "fingerprints": sorted(r.fingerprint for r in rows)}
         if left is not None:
@@ -735,6 +774,11 @@ class _Engine:
             "difference_paise": left["net_paise"] - right["net_paise"],
             "group_totals": groups,
         }
+
+
+def count_rows(rows: Iterable, side: str, rules: Rules | Mapping) -> int:
+    """How many rows of one side ("L" | "R") take part after the rules' filters (and aggregation)."""
+    return len(_prepare(rows, side, Rules.coerce(rules)))
 
 
 def match(left_rows: Iterable, right_rows: Iterable, rules: Rules | Mapping) -> MatchResult:

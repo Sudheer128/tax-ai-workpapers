@@ -1,0 +1,10 @@
+# HTTPS with an automatic Let's Encrypt certificate for SITE_ADDRESS (e.g. 140-238-1-2.sslip.io).
+{$SITE_ADDRESS} {
+	encode gzip
+	request_body {
+		max_size 60MB
+	}
+	@api path /v1/* /health /docs /docs/* /openapi.json
+	reverse_proxy @api api:8000
+	reverse_proxy web:3000
+}

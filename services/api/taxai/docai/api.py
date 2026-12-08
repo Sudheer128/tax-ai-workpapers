@@ -2,6 +2,7 @@
 anomaly hints (F-017) and eval harness results (F-057)."""
 import uuid
 from datetime import date
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -12,7 +13,8 @@ from taxai.deps import Ctx, ctx
 from taxai.docai.anomalies import DISCLAIMER
 from taxai.docai.fields import parse_date, parse_id, parse_money, spec
 from taxai.docai.models import DocAnomaly, DocInsight
-from taxai.documents.api import get_document
+from taxai.documents.api import PAGED_MIME, get_document
+from taxai.documents.preview import parse_ref
 from taxai.models import Document, ExtractedField, Page, Transaction, utcnow
 from taxai.tenancy.service import get_engagement
 
@@ -217,11 +219,16 @@ def evidence(ref_type: str, ref_id: uuid.UUID, c: Ctx = Depends(ctx)):
         raise HTTPException(422, "ref_type must be field or transaction")
     d = get_document(c, doc_id)  # enforces engagement / client scoping
     page = c.db.scalar(select(Page).where(Page.document_id == d.id, Page.page_no == page_no)) if page_no else None
+    preview_url = None  # CSV / XLSX / JSON / text: rows around the referenced location instead of a page image
+    if not page_no and not (d.mime or "").startswith(PAGED_MIME):
+        ref = parse_ref(snippet)
+        preview_url = f"/v1/documents/{d.id}/source-preview" + (f"?ref={quote(ref)}" if ref else "")
     return {"document_id": str(d.id), "document_name": d.generated_name or d.original_filename,
             "original_filename": d.original_filename, "page_no": page_no, "bbox": bbox, "snippet": snippet,
             "page_width": page.width if page else None, "page_height": page.height if page else None,
             "image_url": f"/v1/documents/{d.id}/pages/{page_no}/image" if page_no else None,
             "file_url": f"/v1/documents/{d.id}/file", "available": bool(page_no and bbox),
+            "preview_url": preview_url,
             "ref_type": ref_type, "ref_id": str(ref_id), **extra}
 
 

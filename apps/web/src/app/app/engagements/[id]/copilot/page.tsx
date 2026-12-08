@@ -51,6 +51,7 @@ function Ask() {
             ) : (
               <div className="mt-2 text-sm"><AiDraft /><p className="mt-1 whitespace-pre-wrap">{h.a.answer}</p><Citations items={h.a.citations} engagementId={e.id} />{h.a.model && <p className="mt-1 text-[11px] text-slate-500">{h.a.model} via {h.a.route}{h.a.removed_unsupported ? ` · ${h.a.removed_unsupported} unsupported statements removed` : ""}</p>}</div>
             )}
+            {!!h.a.unreviewed_documents_skipped && <p className="mt-1 text-xs text-amber-800">{h.a.unreviewed_documents_skipped} document{h.a.unreviewed_documents_skipped === 1 ? " is" : "s are"} still awaiting review and {h.a.unreviewed_documents_skipped === 1 ? "was" : "were"} not searched.</p>}
           </li>
         ))}
       </ul>

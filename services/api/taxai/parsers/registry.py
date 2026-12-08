@@ -6,6 +6,7 @@
 `pages` is the `pdf_extract` page list (or OCR pages with the same shape); pass None to let the parser run
 `taxai.sandbox.run("pdf_extract", ...)` itself. Workbooks are opened only inside the sandbox.
 A parser never raises on bad input: problems come back as `ParseResult.warnings` (`parse_error: ...`).
+After the typed parser, `taxai.parsers.generic` adds other labelled values as non-critical `other.<label>` fields.
 """
 import logging
 
@@ -15,6 +16,7 @@ from taxai.parsers.base import PARSER_VERSION, ParseResult
 from taxai.parsers.common import Parser
 from taxai.parsers.form16 import Form16Parser
 from taxai.parsers.form26as import Form26ASParser
+from taxai.parsers.generic import other_fields
 from taxai.parsers.gst import GSTR2BParser, InvoiceParser, RegisterParser
 from taxai.parsers.ledger import LedgerParser
 from taxai.parsers.misc import CapitalGainsParser, RentReceiptParser, SalarySlipParser
@@ -99,6 +101,10 @@ def parse(doc_type: str, filename: str, mime: str | None, data: bytes, pages: li
         log.exception("parser %s failed", cls.__name__)
         res = ParseResult(doc_type=doc_type, parser=cls.__name__)
         res.warn("parse_error", f"{type(e).__name__}: {e}"[:300])
+    try:  # labelled values the typed parser has no field for, as non-critical `other.*` fields
+        res.fields += other_fields(src, res)
+    except Exception:  # best-effort: never costs the typed result
+        log.exception("generic field capture failed for %s", doc_type)
     res.parser_version = PARSER_VERSION
     if res.doc_type is None:
         res.doc_type = doc_type

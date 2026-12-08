@@ -8,7 +8,7 @@ from taxai.synthetic import docs_gst as gst
 from taxai.synthetic import docs_misc as misc
 from taxai.synthetic import docs_tax as tax
 from taxai.synthetic.pdf import incremental_update
-from taxai.synthetic.scenario import build, next_fy, prev_fy
+from taxai.synthetic.scenario import build, month_iter, next_fy, prev_fy
 from taxai.synthetic.types import SyntheticFile
 
 
@@ -98,6 +98,61 @@ def pack_gst(seed: int, fy: str) -> list[SyntheticFile]:
         gst.purchase_register_xlsx(sc, f"Purchase_register_{g.period}.xlsx"),
         *invs,
     ]
+
+
+def pack_income(seed: int, fy: str) -> list[SyntheticFile]:
+    """Income documents for the cross-document reconciliations, each with planted differences listed in
+    truth['recon_labels'] ({recon_kind, kind, ...}) of the document that carries them:
+    form16_vs_salary_slips (a month without a slip; a slip whose TDS is not in Form 16 / 26AS), ais_vs_26as (the
+    194A amount and the late 194J entry already planted in AIS / 26AS), tis_vs_ais (TIS savings interest changed by
+    feedback), ais_interest_vs_bank (the 194A amount again, as interest net of TDS), capital_gains_vs_ais (one lot's
+    sale value differs in AIS) and rent_vs_hra (informational: rent paid vs HRA received)."""
+    sc = build(seed, fy)
+    rng = random.Random(f"income:{seed}:{fy}")
+    t = _fyt(fy)
+    months = list(month_iter(fy))
+    skip_q, bump_q = rng.sample(range(4), 2)
+    skip, bump = months[skip_q * 3 + rng.randrange(3)], months[bump_q * 3 + rng.randrange(3)]
+    extra_tds = 100000
+    slips = [misc.salary_slip_pdf(sc, f"Salary_slip_{y}_{m:02d}.pdf", month=(y, m),
+                                  tds=sc.monthly_tds + (extra_tds if (y, m) == bump else 0))
+             for y, m in months if (y, m) != skip]
+    form16 = tax.form16_pdf(sc, f"Form16_{t}.pdf")
+    form16.truth["recon_labels"] = [
+        {"recon_kind": "form16_vs_salary_slips", "kind": "missing_salary_slip", "period": f"{skip[0]}-{skip[1]:02d}",
+         "amount_paise": sc.monthly_gross, "tax_paise": sc.monthly_tds},
+        {"recon_kind": "form16_vs_salary_slips", "kind": "tds_mismatch", "period": f"{bump[0]}-{bump[1]:02d}",
+         "slip_tax_paise": sc.monthly_tds + extra_tds, "form16_tax_paise": sc.monthly_tds,
+         "tax_diff_paise": -extra_tds}]
+
+    lots = misc.cg_lots(sc)
+    k = rng.randrange(len(lots))
+    sec = [{"date": lot["sell_date"], "amount": lot["sale"] + (250000 if i == k else 0), "source": misc.BROKER}
+           for i, lot in enumerate(lots)]
+    ais = tax.ais_json(sc, f"AIS_{sc.taxpayer.pan}_{t}.json", securities=sec)
+    f26 = tax.form26as_txt(sc, f"Form26AS_{sc.taxpayer.pan}_{t}.txt")
+    mm = next(p for p in ais.truth["planted"] if p["kind"] == "amount_mismatch_vs_26as")
+    late = next(p for p in f26.truth["planted"] if p["kind"] == "missing_in_26as")
+    ais.truth["recon_labels"] = [
+        {"recon_kind": "ais_vs_26as", "kind": "amount_mismatch", "section": mm["section"], "date": mm["date"],
+         "diff_paise": mm["ais_amount_paise"] - mm["form26as_amount_paise"]},
+        {"recon_kind": "ais_vs_26as", "kind": "missing_in_26as", "section": late["section"], "date": late["date"],
+         "amount_paise": late["amount_paise"], "deductor_tan": late["deductor_tan"]},
+        {"recon_kind": "ais_interest_vs_bank", "kind": "interest_mismatch", "bank": sc.savings.bank_name,
+         "diff_paise": mm["ais_amount_paise"] - mm["form26as_amount_paise"]},
+        {"recon_kind": "capital_gains_vs_ais", "kind": "sale_value_mismatch", "isin": lots[k]["isin"],
+         "broker_total_paise": sum(lot["sale"] for lot in lots), "ais_total_paise": sum(s["amount"] for s in sec),
+         "diff_paise": -250000}]
+    tis = tax.tis_csv(sc, f"TIS_{sc.taxpayer.pan}_{t}.csv", securities=sec)
+    sb = next(r for r in tax.tis_rows(sc, sec) if r["category"] == "Interest from savings bank")
+    tis.truth["recon_labels"] = [{"recon_kind": "tis_vs_ais", "kind": "tis_ais_mismatch",
+                                  "category": sb["category"], "diff_paise": sb["derived"] - sb["processed"]}]
+    rent = misc.rent_receipt_pdf(sc, f"Rent_receipt_{t}.pdf")
+    rent_paid, hra = sc.rent * 12, sc.salary_parts["hra"] * len(slips)
+    rent.truth["recon_labels"] = [{"recon_kind": "rent_vs_hra", "kind": "rent_hra_difference", "informational": True,
+                                   "rent_paise": rent_paid, "hra_paise": hra, "diff_paise": rent_paid - hra}]
+    return [form16, *slips, f26, ais, tis, bank.bank_pdf_b(sc, sc.savings, f"SDB_savings_statement_{t}.pdf"),
+            misc.capital_gains_csv(sc, f"Capital_gains_{t}.csv"), rent]
 
 
 def pack_eval(seed: int, fy: str) -> list[SyntheticFile]:

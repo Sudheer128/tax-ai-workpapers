@@ -60,7 +60,9 @@ export function useUploadQueue(engagementId: string, source: DocSource) {
         } catch (e) {
           const msg = isNetworkError(e)
             ? "Network error. Check your connection and retry."
-            : e instanceof ApiError
+            : e instanceof ApiError && e.status === 428
+              ? "Confirm this client's data consent on the engagement's Documents page (web), then retry."
+              : e instanceof ApiError
               ? `${e.message} (${e.status})`
               : String(e);
           patch(next.key, { status: "failed", error: msg });

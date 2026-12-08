@@ -127,7 +127,7 @@ Dev environment
 
 - [ ] Independent penetration test and tenant-isolation (RLS) review; fix findings.
 - [ ] Alembic baseline: replace `migrate --reset` / create_all with versioned migrations, including the FTS index, token-lookup functions and DDL listeners.
-- [ ] KMS-backed `TAXAI_MASTER_KEY` with a rotation plan; no dev key in prod; `TAXAI_ENV` set for prod.
+- [ ] KMS-backed `TAXAI_MASTER_KEY`; no dev key in prod; `TAXAI_ENV` set for prod. Rotation is built (key id per blob, `TAXAI_PREVIOUS_MASTER_KEYS`, `python -m taxai.rekey`; procedure in `taxai/rekey.py`); schedule it (e.g. yearly) and run it once in staging.
 - [ ] TLS everywhere (API, web, DB, Redis, S3), plus custom-domain TLS if branding domains are offered.
 - [ ] Backups and a restore drill for Postgres and S3 (with versioning); retention scheduler and demo purge scheduled.
 - [ ] Reverse-proxy `X-Forwarded-For` trust configured so rate limits (public tool, API, demo) see the real client IP.

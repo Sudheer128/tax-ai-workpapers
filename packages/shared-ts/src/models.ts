@@ -136,6 +136,16 @@ export interface Document {
 }
 export interface UploadResult { filename: string; ok: boolean; document?: Document; error?: string }
 export interface UploadOut { results: UploadResult[] }
+/** Client data consent (3-step journey trust gate): required before firm users upload a client's real documents. */
+export interface ClientDataConsent {
+  client_id: UUID; required: boolean; accepted: boolean; statement: string; statement_version: string;
+  accepted_by: UUID | null; accepted_at: ISODateTime | null; accepted_version: string | null;
+}
+/** Resumable upload session (F-003): `received` is the offset to send the next chunk from. */
+export interface UploadSession {
+  id: UUID; engagement_id: UUID; filename: string; size_bytes: number; received: number; chunk_size: number;
+  status: "open" | "complete" | "aborted"; document_id: UUID | null;
+}
 export type DocPatch = S["DocPatch"];
 export type DuplicateAction = "keep_both" | "discard" | "supersede";
 export interface PageInfo { page_no: number; width: number; height: number; ocr: boolean }
@@ -161,6 +171,12 @@ export type FieldPatch = S["FieldReview"];
 
 export type EvidenceRefType = "field" | "transaction";
 /** GET /evidence/{ref_type}/{ref_id} */
+/** Source preview for files without page images; the referenced row / line / JSON node is highlighted. */
+export type SourcePreview = { document_id: UUID; document_name: string; ref: string | null } & (
+  | { kind: "table"; sheet: string | null; sheets?: string[]; total_rows: number; highlight_row: number | null; highlight_col: number | null;
+      rows: { n: number; cells: string[]; highlight: boolean; gap_after?: boolean }[] }
+  | { kind: "text"; total_lines: number; highlight_line: number | null; lines: { n: number; text: string; highlight: boolean }[] }
+  | { kind: "json"; path: string | null; breadcrumbs: string[]; text: string; truncated: boolean; highlight: boolean });
 export interface Evidence {
   ref_type: EvidenceRefType; ref_id: UUID;
   document_id: UUID; document_name: string; original_filename: string;
@@ -170,6 +186,8 @@ export interface Evidence {
   image_url: string | null; file_url: string;
   /** False when there is no page image to highlight (row/line evidence): show the snippet instead. */
   available: boolean;
+  /** CSV / XLSX / JSON / text sources: rows or lines around this location (GET it for a SourcePreview). */
+  preview_url?: string | null;
   parser_version: string;
   // field evidence
   field_key?: string; value_text?: string | null; value_paise?: Paise | null; value_date?: ISODate | null;
@@ -211,7 +229,8 @@ export interface EvalRun {
 
 // ───────────────────────────── RECON ─────────────────────────────
 
-export type SourceKind = "bank" | "ledger" | "ais" | "tis" | "26as" | "form16" | "gstr2b" | "purchase" | "sales" | "invoice";
+export type SourceKind = "bank" | "ledger" | "ais" | "tis" | "26as" | "form16" | "gstr2b" | "purchase" | "sales" | "invoice"
+  | "salary_slip" | "rent_receipt" | "capital_gains";  // the last three come from parsed documents only (not imports)
 export const SOURCE_KINDS: SourceKind[] = ["bank", "ledger", "ais", "tis", "26as", "form16", "gstr2b", "purchase", "sales", "invoice"];
 export interface Transaction {
   id: UUID; engagement_id: UUID; entity_id: UUID | null; document_id: UUID; document_name: string | null; source_kind: SourceKind;
@@ -224,14 +243,29 @@ export interface Transaction {
 }
 export type TransactionPatch = S["TxnPatch"];
 
-export type ReconKind = "bank_vs_books" | "ais_vs_books" | "26as_vs_books" | "form16_vs_26as" | "gstr2b_vs_books";
+export type ReconKind = "bank_vs_books" | "ais_vs_books" | "26as_vs_books" | "form16_vs_26as" | "gstr2b_vs_books"
+  | "form16_vs_salary_slips" | "ais_vs_26as" | "tis_vs_ais" | "ais_interest_vs_bank" | "capital_gains_vs_ais" | "rent_vs_hra";
 export const RECON_KINDS: { kind: ReconKind; label: string }[] = [
   { kind: "bank_vs_books", label: "Bank vs books" },
   { kind: "ais_vs_books", label: "AIS / TIS vs books" },
   { kind: "26as_vs_books", label: "26AS / Form 168 vs books" },
   { kind: "form16_vs_26as", label: "Form 16 vs 26AS" },
   { kind: "gstr2b_vs_books", label: "GSTR-2B vs purchase register" },
+  { kind: "form16_vs_salary_slips", label: "Form 16 vs salary slips" },
+  { kind: "ais_vs_26as", label: "AIS vs 26AS" },
+  { kind: "tis_vs_ais", label: "TIS vs AIS" },
+  { kind: "ais_interest_vs_bank", label: "AIS interest vs bank" },
+  { kind: "capital_gains_vs_ais", label: "Capital gains vs AIS" },
+  { kind: "rent_vs_hra", label: "Rent receipts vs HRA" },
 ];
+/** GET /engagements/{id}/reconciliations/available: whether a kind can run on the documents held now. */
+export interface ReconAvailability {
+  kind: ReconKind; label: string; ready: boolean;
+  /** What to upload first, e.g. "income / receipts ledger (books other than the bank account)". */
+  missing: string[];
+  /** Usable rows per source kind (plus bank_ledgers / income_ledgers document counts for the "vs books" kinds). */
+  sources_found: Record<string, number>;
+}
 export interface KindTotal { count: number; amount_paise: Paise }
 export interface ReconLegSide {
   count: number; total_paise: Paise; net_paise: Paise; tax_paise: Paise;
@@ -281,6 +315,8 @@ export interface AIExplanation {
   draft: boolean; status: "draft" | "approved"; label: string; numeric_check: string;
   evidence_hash: string; model: string; route: string; generated_at: ISODateTime; generated_by: UUID | null;
   approved_by?: UUID; approved_at?: ISODateTime;
+  /** Set when the external model's answer failed the checks and the rule-based explanation replaced it. */
+  fallback?: { reason: string; detail: string; rejected_route: string; rejected_model: string; numbers: string[] } | null;
 }
 export interface ReconException {
   id: UUID; stable_key: string; kind: string; recon_kind: ReconKind; run_id: UUID; engagement_id: UUID;
@@ -325,6 +361,11 @@ export interface PublicBankRecResult {
 
 // ───────────────────────────── WP (workpapers) ─────────────────────────────
 
+/** A template checked against one engagement: `ready` = at least one schedule has rows; `missing` = documents still needed. */
+export type EngagementTemplate = Template & {
+  applies: boolean; ready: boolean; missing: string[]; empty_sections: string[];
+  sections: { id: string; title: string; rows: number; needs: string }[];
+};
 export interface Template {
   code: string; version: string; name: string; description: string; engagement_types: string[]; sheets: string[];
   source: "builtin" | "marketplace" | "firm" | string; status: string; reviewed: boolean; dsl_hash: string | null; review: string | null;
@@ -403,6 +444,8 @@ export interface ComposeOut {
   draft: Record<string, unknown> | null; validation: ValidationReport; ai_draft: true; label: string;
   preview: { totals: Record<string, number>; sheets: { name: string; rows: number }[]; linked_figures: number } | null;
   model: string; route: string; next_step: string;
+  /** Set when the external model's draft failed validation and the keyword-based draft replaced it. */
+  fallback?: { reason: string; rejected_route: string; rejected_model: string; errors: ValidationReport["errors"] } | null;
 }
 export interface MarketplaceTemplate {
   id: UUID; code: string; version: string; name: string; description?: string | null;
@@ -419,6 +462,8 @@ export interface Citation { document_id: UUID; page_no: number | null; snippet: 
 export interface AskOut {
   answer: string; citations: Citation[]; abstained: boolean; draft: true; reason?: string;
   model_called?: boolean; route?: string; model?: string; removed_unsupported?: number;
+  /** Documents not yet reviewed (needs_review / processing) are never searched. */
+  unreviewed_documents_skipped?: number;
 }
 export interface EvidenceSuggestion {
   gap: { type: "exception" | "checklist" | string; id: UUID; kind?: string; label: string };

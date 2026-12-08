@@ -1,5 +1,6 @@
 """Foundation acceptance tests: F-002, F-003, F-005, F-040, F-049 (T-001), F-050, F-051, F-053 (T-009), F-054."""
 import uuid
+from pathlib import Path
 
 import pyotp
 import pytest
@@ -125,6 +126,68 @@ def test_files_encrypted_at_rest(app):
     assert blobs and all(marker.encode() not in b for b in blobs)
 
 
+def _use_keys(monkeypatch, master: str, previous: str = "") -> None:
+    from taxai.config import get_settings
+    monkeypatch.setenv("TAXAI_MASTER_KEY", master)
+    monkeypatch.setenv("TAXAI_PREVIOUS_MASTER_KEYS", previous)
+    get_settings.cache_clear()
+
+
+def test_F050_key_rotation_blobs_and_legacy_format(monkeypatch):
+    import base64
+    import os
+
+    import pytest
+    from taxai.config import get_settings
+    from taxai.security import AESGCM, current_key_id, decrypt_blob, encrypt_blob, rewrap_blob
+    old, new = (base64.b64encode(os.urandom(32)).decode() for _ in range(2))
+    try:
+        _use_keys(monkeypatch, old)
+        blob = encrypt_blob(b"secret")
+        assert blob[:4] == b"TXE2" and rewrap_blob(blob) is None
+        # a TXE1 blob (written before rotation support) still reads
+        dk, nk, nd = AESGCM.generate_key(bit_length=256), os.urandom(12), os.urandom(12)
+        legacy = b"TXE1" + nk + AESGCM(base64.b64decode(old)).encrypt(nk, dk, b"dk") + nd + AESGCM(dk).encrypt(nd, b"v1", None)
+        assert decrypt_blob(legacy) == b"v1"
+        _use_keys(monkeypatch, new)  # old key forgotten too early: clear error, no garbage
+        with pytest.raises(ValueError, match="not configured"):
+            decrypt_blob(blob)
+        _use_keys(monkeypatch, new, old)
+        assert decrypt_blob(blob) == b"secret" and decrypt_blob(legacy) == b"v1"
+        moved, moved_legacy = rewrap_blob(blob), rewrap_blob(legacy)
+        assert moved[4:12].hex() == current_key_id() and moved[72:] == blob[72:]  # payload untouched
+        _use_keys(monkeypatch, new)
+        assert decrypt_blob(moved) == b"secret" and decrypt_blob(moved_legacy) == b"v1"
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
+def test_F050_rekey_command_rewraps_files_and_db_columns(app, monkeypatch):
+    import base64
+    import os
+
+    from taxai import rekey
+    from taxai.config import get_settings
+    a = new_firm(app)  # has an encrypted MFA secret
+    eid = new_engagement(a)["engagement"]["id"]
+    doc = a.post(f"/v1/engagements/{eid}/documents",
+                 files=[("files", ("k.csv", b"date,desc,amount\n2025-04-01,KEYROT,10\n", "text/csv"))]).json()["results"][0]
+    original = get_settings().master_key
+    new = base64.b64encode(os.urandom(32)).decode()
+    try:
+        _use_keys(monkeypatch, new, original)
+        assert rekey.main([]) == 0
+        _use_keys(monkeypatch, new)  # old key removed: everything must still decrypt
+        assert b"KEYROT" in a.get(f"/v1/documents/{doc['document']['id']}/file").content
+        assert a.post("/v1/auth/mfa/verify", json={"code": pyotp.TOTP(a.totp).now()}).status_code == 200  # MFA secret column
+    finally:
+        _use_keys(monkeypatch, original, new)  # rotate back so later tests keep working
+        rekey.main([])
+        monkeypatch.undo()
+        get_settings.cache_clear()
+
+
 def test_mfa_secret_encrypted(test_database):
     from taxai.db import new_session
     from taxai.security import decrypt_str, encrypt_str
@@ -136,6 +199,67 @@ def test_mfa_secret_encrypted(test_database):
 
 
 # ---------------------------------------------------------------- F-003 / F-005 / F-053 upload safety
+
+def test_upload_needs_client_data_consent_first(app):
+    a = new_firm(app)
+    cl = a.post("/v1/clients", json={"name": "No consent yet"}).json()
+    eid = a.post("/v1/engagements", json={"client_id": cl["id"], "name": "x", "financial_year": "2025-26"}).json()["id"]
+    csv = [("files", ("b.csv", b"date,description,amount\n2025-04-01,x,1\n", "text/csv"))]
+    r = a.post(f"/v1/engagements/{eid}/documents", files=csv)
+    assert r.status_code == 428 and r.json()["detail"]["code"] == "client_consent_required"
+    assert a.post(f"/v1/engagements/{eid}/uploads", json={"filename": "b.csv", "size_bytes": 10}).status_code == 428
+    st = a.get(f"/v1/clients/{cl['id']}/data-consent").json()
+    assert st["required"] and not st["accepted"] and "authorised" in st["statement"]
+    assert a.post(f"/v1/clients/{cl['id']}/data-consent", json={"accept": True, "statement_version": "old"}).status_code == 422
+    preparer = invite(app, a, "preparer")
+    ok = preparer.post(f"/v1/clients/{cl['id']}/data-consent", json={"accept": True, "statement_version": st["statement_version"]})
+    assert ok.json()["accepted"] and ok.json()["accepted_by"] == preparer.user_id
+    assert a.post(f"/v1/engagements/{eid}/documents", files=csv).json()["results"][0]["ok"]
+    actions = [e["action"] for e in a.get("/v1/audit").json()]
+    assert "client.data_consent_given" in actions
+    # withdrawal blocks further uploads; a firm admin can switch the gate off
+    a.post(f"/v1/clients/{cl['id']}/data-consent", json={"accept": False})
+    assert a.post(f"/v1/engagements/{eid}/documents", files=csv).status_code == 428
+    a.patch("/v1/firm/settings", json={"require_client_consent": False})
+    assert a.post(f"/v1/engagements/{eid}/documents", files=csv).status_code == 200
+
+
+def test_F003_resumable_upload_survives_a_dropped_connection(app):
+    from taxai.config import get_settings
+    a = new_firm(app)
+    eid = new_engagement(a)["engagement"]["id"]
+    rows = "".join(f"2025-04-{d:02d},RESUME-{d},{d}00\n" for d in range(1, 29))
+    data = ("date,description,amount\n" + rows * 40).encode()
+    s = a.post(f"/v1/engagements/{eid}/uploads", json={"filename": "big.csv", "size_bytes": len(data)})
+    assert s.status_code == 201, s.text
+    up = s.json()
+    third = len(data) // 3
+    put = lambda off, chunk: a.put(f"/v1/uploads/{up['id']}/chunk", params={"offset": off}, content=chunk)  # noqa: E731
+    assert put(0, data[:third]).json()["received"] == third
+    # connection drops; the client asks where to resume, and a stale retry of chunk 1 is refused
+    assert a.get(f"/v1/uploads/{up['id']}").json()["received"] == third
+    assert put(0, data[:third]).status_code == 409
+    assert a.post(f"/v1/uploads/{up['id']}/complete").status_code == 409  # not all bytes yet
+    assert put(third, data[third:]).json()["received"] == len(data)
+    # chunks at rest are encrypted, like every stored object
+    blobs = [p.read_bytes() for p in Path(get_settings().storage_dir).rglob("*") if up["id"] in p.as_posix() and p.is_file()]
+    assert blobs and all(b"RESUME-" not in b for b in blobs)
+    done = a.post(f"/v1/uploads/{up['id']}/complete").json()
+    assert done["ok"] and done["document"]["size_bytes"] == len(data)
+    assert a.get(f"/v1/documents/{done['document']['id']}/file").content == data
+    assert not [p for p in Path(get_settings().storage_dir).rglob("*") if up["id"] in p.as_posix() and p.is_file()]
+    assert a.post(f"/v1/uploads/{up['id']}/complete").json()["document"]["id"] == done["document"]["id"]  # idempotent
+    # same safety checks as a normal upload; other firms cannot see the session
+    eicar = b"X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+    bad =a.post(f"/v1/engagements/{eid}/uploads", json={"filename": "v.pdf", "size_bytes": len(eicar)}).json()
+    put2 = a.put(f"/v1/uploads/{bad['id']}/chunk", params={"offset": 0}, content=eicar)
+    assert put2.status_code == 200
+    r = a.post(f"/v1/uploads/{bad['id']}/complete").json()
+    assert r["ok"] is False and "malware" in r["error"]
+    assert new_firm(app, "Other").get(f"/v1/uploads/{up['id']}").status_code == 404
+    too_big = get_settings().max_upload_mb * 1024 * 1024 + 1
+    assert a.post(f"/v1/engagements/{eid}/uploads", json={"filename": "x.pdf", "size_bytes": too_big}).status_code == 413
+
 
 def test_upload_mixed_batch_keeps_good_files(app):
     a = new_firm(app)
@@ -216,6 +340,17 @@ def test_engagement_tax_law_by_year(app):
     assert new_engagement(a, fy="2026-27", client_name="New Act")["engagement"]["tax_law"] == "ITA2025"
     cl = a.post("/v1/clients", json={"name": "Bad FY"}).json()
     assert a.post("/v1/engagements", json={"client_id": cl["id"], "name": "x", "financial_year": "2025-27"}).status_code == 422
+
+
+def test_engagement_type_must_be_known(app):
+    a = new_firm(app)
+    cl = a.post("/v1/clients", json={"name": "Types"}).json()
+    new = lambda t: a.post("/v1/engagements", json={"client_id": cl["id"], "name": t, "financial_year": "2025-26",  # noqa: E731
+                                                     "engagement_type": t})
+    assert new("itr_individual").status_code == 422  # would otherwise get an empty checklist
+    ok = new(" GST ")
+    assert ok.status_code == 201 and ok.json()["engagement_type"] == "gst"
+    assert a.get(f"/v1/engagements/{ok.json()['id']}/checklist").json()
 
 
 def test_mfa_disabled_switch_is_dev_only(app, monkeypatch):

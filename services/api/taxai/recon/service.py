@@ -3,6 +3,8 @@
 run_reconciliation(db, firm_id, engagement_id, kind, actor_id) -> ReconRun
 
 - Loads non-superseded transactions for the kind's legs (rows from duplicate/rejected documents are skipped).
+- Refuses (409, with the list of what is missing) a kind that is not ready: `readiness()` says which kinds have
+  rows on both sides of every required leg, so a run never turns "no counterpart document" into exceptions.
 - Runs the pure engine per leg with the rule pack chosen by the engagement's tax law + financial year.
 - Stores ReconRun + Match rows; upserts ReconException rows by `stable_key`, so an exception that persists
   across reruns keeps its id, status, disposition, assignee and due date (T-004). Exceptions that no longer
@@ -10,6 +12,7 @@ run_reconciliation(db, firm_id, engagement_id, kind, actor_id) -> ReconRun
 """
 import hashlib
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 
@@ -27,11 +30,16 @@ SKIP_DOC_STATUSES = ("duplicate", "rejected")
 OPEN_STATUSES = ("open",)
 
 
-def txn_row(t: Transaction, period_field: str = "tax_period") -> dict:
+def txn_row(t: Transaction, period_field: str = "tax_period", amount_field: str | None = None,
+            counterparty: str | None = None) -> dict:
+    """Engine row for a transaction. `amount_field` compares a value kept in `extra` (e.g. a salary slip's
+    `hra_paise`) instead of the row amount; `counterparty` overrides the parsed one (e.g. the statement's bank)."""
     extra = t.extra or {}
     return {
-        "id": str(t.id), "date": t.txn_date, "amount_paise": t.amount_paise, "direction": t.direction,
-        "reference": t.reference, "description": t.description or "", "counterparty": t.counterparty,
+        "id": str(t.id), "date": t.txn_date,
+        "amount_paise": extra.get(amount_field) if amount_field else t.amount_paise,
+        "direction": t.direction, "reference": t.reference, "description": t.description or "",
+        "counterparty": counterparty or t.counterparty,
         "tax_id": t.tax_id, "section": t.section, "tax_paise": t.tax_paise,
         "period": extra.get(period_field) or extra.get("period"),
         "evidence": {"document_id": str(t.document_id), "page_no": t.page_no, "bbox": t.bbox,
@@ -58,17 +66,135 @@ def scope_bank_to_books(db: Session, left: list[Transaction], right: list[Transa
     name of a books ledger ("Kaveri Synthetic Bank Ltd - Current A/c"). If no statement can be tied to a
     ledger that way (names not extracted, or no match at all), every statement is kept: never silently drop
     rows we cannot place. Returns (kept rows, ids of statements left out)."""
-    def names(doc_ids, key):
-        return {f.document_id: f.value_text for f in db.scalars(select(ExtractedField).where(
-            ExtractedField.document_id.in_(list(doc_ids)), ExtractedField.field_key == key,
-            ExtractedField.status != "rejected")) if f.value_text}
-    banks = names({t.document_id for t in left}, "bank_name")
-    ledgers = [_norm_name(v) for v in names({t.document_id for t in right}, "ledger_name").values()]
+    banks = _doc_field(db, {t.document_id for t in left}, "bank_name")
+    ledgers = [_norm_name(v) for v in _doc_field(db, {t.document_id for t in right}, "ledger_name").values()]
     tied = {d for d, b in banks.items() if _norm_name(b) and any(_norm_name(b) in lg for lg in ledgers)}
     if not tied:
         return left, []
     out = sorted({str(t.document_id) for t in left if t.document_id not in tied})
     return [t for t in left if t.document_id in tied], out
+
+
+# A books ledger that is a bank / cash account, not an income or receipts ledger ("HDFC Bank", "SBI Current A/c",
+# "Kaveri Synthetic Bank Ltd - Current A/c", "Cash in hand"). Matching these against AIS / 26AS only produces noise.
+BANK_LEDGER_RE = re.compile(r"(?:current|savings?|sb|od|cc|bank)\s*a/?c\b|\bbank(?:\s+(?:ltd|limited))?\s*$|"
+                            r"\boverdraft\b|\bcash[\s-]*credit\b|\bcash\s+(?:in\s+hand|book)\b|^\s*cash\s*$", re.I)
+
+
+def _doc_field(db: Session, doc_ids, key: str) -> dict:
+    """document_id -> value_text of an extracted (not rejected) field, e.g. bank_name / ledger_name."""
+    ids = list(doc_ids)
+    if not ids:
+        return {}
+    return {f.document_id: f.value_text for f in db.scalars(select(ExtractedField).where(
+        ExtractedField.document_id.in_(ids), ExtractedField.field_key == key,
+        ExtractedField.status != "rejected")) if f.value_text}
+
+
+def bank_ledger_docs(db: Session, engagement_id: uuid.UUID, ledger_doc_ids, cache: dict | None = None) -> set:
+    """Ledger documents that are a bank / cash account: the printed ledger name looks like one, or names the bank
+    of an uploaded statement. A ledger without a readable name counts as an income ledger (never silently
+    dropped); the reviewer sees its rows in the run."""
+    names = _doc_field(db, ledger_doc_ids, "ledger_name")
+    if not names:
+        return set()
+    bank_docs = {t.document_id for t in _load(db, engagement_id, ("bank",), cache)}
+    banks = [n for n in (_norm_name(v) for v in _doc_field(db, bank_docs, "bank_name").values()) if n]
+    return {d for d, n in names.items() if BANK_LEDGER_RE.search(n) or any(b in _norm_name(n) for b in banks)}
+
+
+def _load(db: Session, engagement_id: uuid.UUID, kinds, cache: dict | None) -> list[Transaction]:
+    key = tuple(sorted(kinds))
+    if cache is None:
+        return load_transactions(db, engagement_id, list(key))
+    if key not in cache:
+        cache[key] = load_transactions(db, engagement_id, list(key))
+    return cache[key]
+
+
+def leg_rows(db: Session, engagement_id: uuid.UUID, leg: dict, cache: dict | None = None) -> tuple[list, list, list]:
+    """Engine rows (left, right) for one leg after its scopes, plus ids of statements scoped out. Rows whose
+    compared value is absent (a slip without an HRA line for `right_amount_field: hra_paise`) are left out."""
+    left, right = _load(db, engagement_id, leg["left"], cache), _load(db, engagement_id, leg["right"], cache)
+    scoped_out: list[str] = []
+    if leg.get("left_scope") == "bank_named_in_books_ledger":
+        left, scoped_out = scope_bank_to_books(db, left, right)
+    if leg.get("right_scope") == "income_ledgers":
+        banks = bank_ledger_docs(db, engagement_id, {t.document_id for t in right if t.source_kind == "ledger"}, cache)
+        right = [t for t in right if t.document_id not in banks]
+
+    def rows(txns, side):
+        amount, cp_key = leg.get(f"{side}_amount_field"), leg.get(f"{side}_counterparty_field")
+        cps = _doc_field(db, {t.document_id for t in txns}, cp_key) if cp_key else {}
+        out = [txn_row(t, amount_field=amount, counterparty=cps.get(t.document_id)) for t in txns]
+        return [r for r in out if r["amount_paise"] is not None]
+    return rows(left, "left"), rows(right, "right"), scoped_out
+
+
+# ---------------------------------------------------------------- readiness (which kinds can run now)
+
+LABELS = {"bank_vs_books": "Bank statement vs books", "ais_vs_books": "AIS / TIS vs books",
+          "26as_vs_books": "Form 26AS vs books", "form16_vs_26as": "Form 16 vs Form 26AS",
+          "gstr2b_vs_books": "GSTR-2B vs purchase register", "form16_vs_salary_slips": "Form 16 vs salary slips",
+          "ais_vs_26as": "AIS vs Form 26AS", "tis_vs_ais": "TIS vs AIS", "ais_interest_vs_bank": "AIS interest vs bank",
+          "capital_gains_vs_ais": "Capital gains vs AIS", "rent_vs_hra": "Rent receipts vs HRA"}
+SOURCE_LABELS = {"bank": "bank statement", "ledger": "books (ledger)", "ais": "AIS", "tis": "TIS",
+                 "26as": "Form 26AS / Form 168", "form16": "Form 16", "gstr2b": "GSTR-2B",
+                 "purchase": "purchase register", "sales": "sales register", "invoice": "invoices",
+                 "salary_slip": "salary slips", "rent_receipt": "rent receipts",
+                 "capital_gains": "capital gains statement"}
+INCOME_LEDGER = "income / receipts ledger (books other than the bank account)"
+
+
+def _need(leg: dict, side: str, have_rows: bool) -> str:
+    if side == "right" and leg.get("right_scope") == "income_ledgers":
+        return INCOME_LEDGER
+    names = " or ".join(SOURCE_LABELS.get(k, k) for k in leg[side])
+    if not have_rows:
+        return names
+    # the document is there but none of its rows qualify (filters) -> say which rows are needed
+    return f"{leg.get(f'{side}_label') or names} (no qualifying rows in the {names})"
+
+
+def readiness(db: Session, eng: Engagement, kinds: tuple = rulepacks.KINDS, cache: dict | None = None) -> list[dict]:
+    """Per kind: can it run on the documents held now? Ready = every required leg has rows on both sides after
+    the leg's scopes and filters (an optional leg is skipped when its left side is empty). `missing` names what
+    to upload; `sources_found` counts usable rows per source kind (and bank / income ledgers for "vs books")."""
+    try:
+        pack = rulepacks.for_engagement(db, eng)
+    except HTTPException as e:
+        return [{"kind": k, "label": LABELS[k], "ready": False, "missing": [str(e.detail)], "sources_found": {}}
+                for k in kinds]
+    cache = {} if cache is None else cache
+    out = []
+    for kind in kinds:
+        cfg = pack.content["kinds"].get(kind)
+        if cfg is None:
+            out.append({"kind": kind, "label": LABELS[kind], "ready": False,
+                        "missing": [f"rules for this kind in {pack.code}@{pack.version}"], "sources_found": {}})
+            continue
+        missing: list[str] = []
+        found: dict[str, int] = {}
+        for leg in cfg["legs"]:
+            rules = rulepacks.leg_rules(pack.content, leg)
+            for k in (*leg["left"], *leg["right"]):
+                found.setdefault(k, len(_load(db, eng.id, (k,), cache)))
+            left, right, _ = leg_rows(db, eng.id, leg, cache)
+            n = {"left": engine.count_rows(left, "L", rules), "right": engine.count_rows(right, "R", rules)}
+            if leg.get("right_scope") == "income_ledgers":
+                ledgers = {t.document_id for t in _load(db, eng.id, ("ledger",), cache)}
+                banks = bank_ledger_docs(db, eng.id, ledgers, cache)
+                found["bank_ledgers"], found["income_ledgers"] = len(banks), len(ledgers - banks)
+            if leg.get("optional") and not n["left"]:
+                continue
+            for side in ("left", "right"):
+                if not n[side]:
+                    need = _need(leg, side, any(found.get(k) for k in leg[side]))
+                    if need not in missing:
+                        missing.append(need)
+        out.append({"kind": kind, "label": LABELS[kind], "ready": not missing, "missing": missing,
+                    "sources_found": found})
+    return out
 
 
 def _exceptions_for_kind(db: Session, engagement_id: uuid.UUID, kind: str) -> list[ReconException]:
@@ -95,18 +221,19 @@ def run_reconciliation(db: Session, firm_id: uuid.UUID, engagement_id: uuid.UUID
     cfg = pack.content["kinds"].get(kind)
     if cfg is None:
         raise HTTPException(422, f"rule pack {pack.code}@{pack.version} has no rules for '{kind}'")
+    cache: dict = {}  # rows loaded once for the readiness check and the legs
+    (ready,) = readiness(db, eng, (kind,), cache)
+    if not ready["ready"]:  # nothing to compare against: refuse rather than raise one exception per row
+        raise HTTPException(409, {"message": f"{ready['label']} cannot run yet; needs: {'; '.join(ready['missing'])}",
+                                  "kind": kind, "missing": ready["missing"], "sources_found": ready["sources_found"]})
 
     leg_results = []
     for leg in cfg["legs"]:
         rules = rulepacks.leg_rules(pack.content, leg)
-        left = load_transactions(db, engagement_id, leg["left"])
-        right = load_transactions(db, engagement_id, leg["right"])
-        scoped_out: list[str] = []
-        if leg.get("left_scope") == "bank_named_in_books_ledger":
-            left, scoped_out = scope_bank_to_books(db, left, right)
-        if leg.get("optional") and not left:
+        left, right, scoped_out = leg_rows(db, engagement_id, leg, cache)
+        if leg.get("optional") and not engine.count_rows(left, "L", rules):
             continue
-        res = engine.match([txn_row(t) for t in left], [txn_row(t) for t in right], rules)
+        res = engine.match(left, right, rules)
         res.rules["scoped_out_documents"] = scoped_out
         leg_results.append((leg, res))
 

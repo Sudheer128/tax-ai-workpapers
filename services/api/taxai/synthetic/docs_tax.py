@@ -26,6 +26,80 @@ def _receipt(rng: random.Random) -> str:
     return "".join(rng.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(8))
 
 
+# Part B as the statutory annexure prints it: (label, truth key); None = a heading with no amount. Lines this
+# employee has nothing under (entertainment allowance, 80CCC, 80CCD(2), 80E, 80G, 80TTA/80TTB) are not printed.
+PART_B_LINES = [
+    ("1. Gross Salary", None),
+    ("(a) Salary as per provisions contained in section 17(1)", "salary_17_1"),
+    ("(b) Value of perquisites under section 17(2)", "perquisites_17_2"),
+    ("(c) Profits in lieu of salary under section 17(3)", "profits_17_3"),
+    ("(d) Total", "gross_salary"),
+    ("2. Less: Allowances to the extent exempt under section 10", None),
+    ("(a) Travel concession or assistance under section 10(5)", "exemption_10_5"),
+    ("(b) House rent allowance under section 10(13A)", "exemption_10_13a"),
+    ("(c) Amount of any other exemption under section 10", "exemption_10_other"),
+    ("(d) Total amount of exemption claimed under section 10", "exemption_10_total"),
+    ("3. Total amount of salary received from current employer [1(d)-2(d)]", "salary_current_employer"),
+    ("4. Less: Deductions under section 16", None),
+    ("(a) Standard deduction under section 16(ia)", "standard_deduction"),
+    ("(b) Tax on employment under section 16(iii)", "professional_tax"),
+    ("5. Total amount of deductions under section 16 [4(a)+4(b)]", "deductions_16_total"),
+    ('6. Income chargeable under the head "Salaries" [3-5]', "income_chargeable_salaries"),
+    ("7. Add: Any other income reported by the employee under section 192(2B)", None),
+    ("(a) Income (or admissible loss) from house property reported by employee offered for TDS", "house_property_income"),
+    ("(b) Income under the head Other Sources offered for TDS", "income_other_sources"),
+    ("8. Total amount of other income reported by the employee [7(a)+7(b)]", "other_income_reported"),
+    ("9. Gross total income (6+8)", "gross_total_income"),
+    ("10. Deductions under Chapter VI-A", None),
+    ("(a) Deduction in respect of life insurance premia, contributions to provident fund etc. under section 80C",
+     "deduction_80c"),
+    ("(b) Deduction in respect of contribution by taxpayer to pension scheme under section 80CCD(1)", "deduction_80ccd1"),
+    ("(c) Total deduction under section 80C, 80CCC and 80CCD(1)", "deduction_80c"),  # 80CCC and 80CCD(1) are nil
+    ("(d) Deduction in respect of amount paid/deposited to notified pension scheme under section 80CCD(1B)",
+     "deduction_80ccd1b"),
+    ("(e) Deduction in respect of health insurance premia under section 80D", "deduction_80d"),
+    ("(f) Amount deductible under any other provision(s) of Chapter VI-A", "deduction_via_other"),
+    ("11. Aggregate of deductible amount under Chapter VI-A", "deduction_via_total"),
+    ("12. Total taxable income (9-11)", "total_taxable_income"),
+    ("13. Tax on total income", "tax_on_total_income"),
+    ("14. Rebate under section 87A, if applicable", "rebate_87a"),
+    ("15. Surcharge, wherever applicable", "surcharge"),
+    ("16. Health and education cess", "health_education_cess"),
+    ("17. Tax payable (13+15+16-14)", "tax_payable_before_relief"),
+    ("18. Less: Relief under section 89", "relief_89"),
+    ("19. Net tax payable (17-18)", "tax_payable"),
+    ("20. Total tax deducted", "tds_part_b"),
+]
+
+
+def _part_b(sc: Scenario, gross: int, tds_total: int) -> dict[str, int]:
+    """Old-regime salary computation (the employee opted out of 115BAC): HRA exemption from the rent actually
+    paid, professional tax, PF + insurance under 80C, NPS 80CCD(1B), health cover 80D. The employer deducted
+    exactly the tax computed, so net tax payable = TDS (4% cess carved out of it)."""
+    rng = random.Random(f"form16-partb:{sc.seed}:{sc.fy}")  # own stream: Part A receipts stay unchanged
+    p = sc.salary_parts
+    perq = rng.randint(6, 30) * 100000
+    basic, hra = 12 * p["basic"], 12 * p["hra"]
+    hra_ex = max(0, min(hra, 12 * sc.rent - basic // 10, basic * 40 // 100)) // 100 * 100
+    lta = rng.randint(15, 40) * 100000 if rng.random() < 0.5 else 0
+    exempt = hra_ex + lta
+    std, pt = 5000000, 12 * p["pt"]
+    chargeable = gross - exempt - std - pt
+    d80c = min(12 * p["pf"] + rng.randint(20, 60) * 100000, 15000000)
+    d80ccd1b, d80d = 5000000, rng.randint(15, 25) * 100000
+    via = d80c + d80ccd1b + d80d
+    cess = tds_total * 4 // 104 // 100 * 100
+    return {"salary_17_1": gross - perq, "perquisites_17_2": perq, "profits_17_3": 0, "gross_salary": gross,
+            "exemption_10_5": lta, "exemption_10_13a": hra_ex, "exemption_10_other": 0, "exemption_10_total": exempt,
+            "salary_current_employer": gross - exempt, "standard_deduction": std, "professional_tax": pt,
+            "deductions_16_total": std + pt, "income_chargeable_salaries": chargeable, "house_property_income": 0,
+            "income_other_sources": 0, "other_income_reported": 0, "gross_total_income": chargeable,
+            "deduction_80c": d80c, "deduction_80ccd1": 0, "deduction_80ccd1b": d80ccd1b, "deduction_80d": d80d,
+            "deduction_via_other": 0, "deduction_via_total": via, "total_taxable_income": max(chargeable - via, 0),
+            "tax_on_total_income": tds_total - cess, "rebate_87a": 0, "surcharge": 0, "health_education_cess": cess,
+            "tax_payable_before_relief": tds_total, "relief_89": 0, "tax_payable": tds_total, "tds_part_b": tds_total}
+
+
 def form16_pdf(sc: Scenario, filename: str) -> SyntheticFile:
     rng = random.Random(f"form16:{sc.seed}:{sc.fy}")
     start, end = fy_dates(sc.fy)
@@ -33,9 +107,8 @@ def form16_pdf(sc: Scenario, filename: str) -> SyntheticFile:
     new_act = tax_law(sc.fy) == "ITA2025"
     year_label, year_value = ("Tax Year", sc.fy) if new_act else ("Assessment Year", sc.ay)
     gross = sum(e.amount for e in sal)
-    std = 7500000
-    taxable = gross - std
     tds_total = sum(e.tds for e in sal)
+    pb = _part_b(sc, gross, tds_total)
     b = PdfBuilder(title="Form 16", author=sc.employer.name)
     b.new_page()
     b.heading("FORM NO. 16")
@@ -61,22 +134,22 @@ def form16_pdf(sc: Scenario, filename: str) -> SyntheticFile:
     b.table(cols, rows)
     b.new_page()
     b.line("PART B (Annexure) - Details of Salary Paid and any other income and tax deducted", bold=True)
-    b.line("Whether opting out of taxation u/s 115BAC(1A)?  No", size=7.5)
-    b.kv([("1. Gross Salary (total)", fmt_inr(gross)), ("2. Less: Allowances exempt u/s 10", fmt_inr(0)),
-          ("3. Standard deduction u/s 16(ia)", fmt_inr(std)),
-          ("4. Income chargeable under the head Salaries", fmt_inr(taxable)),
-          ("5. Gross Total Income", fmt_inr(taxable)), ("6. Total Taxable Income", fmt_inr(taxable)),
-          ("7. Tax on total income", fmt_inr(tds_total)), ("8. Net tax payable", fmt_inr(tds_total)),
-          ("9. Total tax deducted", fmt_inr(tds_total))], x_value=330)
-    b.nl(10)
+    b.line("Whether opting out of taxation u/s 115BAC(1A)?  Yes", size=7.5)
+    b.kv([(label, fmt_inr(pb[key]) if key else "") for label, key in PART_B_LINES], x_value=480, size=7)
+    b.nl(6)
     b.line(f"Verification: I, authorised signatory of {sc.employer.name}, certify the above. (synthetic, unsigned)", size=7)
+    b.line(f"Place: {sc.employer.city}", size=7)
+    b.line(f"Date: {end.year}-06-15", size=7)
     truth = {"doc_type": "form16", "format": "pdf", "fields": {
         "employer_name": sc.employer.name, "employer_tan": sc.employer.tan, "employer_pan": sc.employer.pan,
         "employee_name": sc.taxpayer.name, "employee_pan": sc.taxpayer.pan,
         ("tax_year" if new_act else "assessment_year"): year_value,
         "period_from": start.isoformat(), "period_to": end.isoformat(), "gross_salary": gross,
-        "standard_deduction": std, "income_chargeable_salaries": taxable, "total_taxable_income": taxable,
-        "tax_payable": tds_total, "tds_total": tds_total},
+        **{k: v for k, v in pb.items() if k != "gross_salary"}, "tax_regime": "old", "tds_total": tds_total},
+        # captured by the generic label / value pass (`other.*`), not by the Form 16 field list
+        "other_fields": {"other.address_of_the_employer": f"Plot 12, MIDC, {sc.employer.city}",
+                         "other.place": sc.employer.city,
+                         "other.total_deduction_under_section_80c_80ccc_and_80ccd_1": pb["deduction_80c"]},
         "transactions": [{"row_index": i, "txn_date": None, "amount_paise": q["amount_paise"], "direction": "cr",
                           "tax_paise": q["tax_paise"], "reference": q["reference"], "section": "192",
                           "tax_id": sc.employer.tan} for i, q in enumerate(qtruth)]}
@@ -201,10 +274,12 @@ def form26as_pdf(sc: Scenario, filename: str) -> SyntheticFile:
 # ---------------------------------------------------------------- AIS
 
 DESC = {"192": "Salary", "194A": "Interest from deposits", "194J": "Fees for professional or technical services"}
+SECURITIES_DESC = "Sale of securities and units of mutual fund"
 
 
-def ais_groups(sc: Scenario) -> tuple[list[dict], list[dict]]:
-    """AIS information = every TDS entry (incl. the late one) + SFT info; one 194A entry differs from 26AS."""
+def ais_groups(sc: Scenario, securities: list[dict] | None = None) -> tuple[list[dict], list[dict]]:
+    """AIS information = every TDS entry (incl. the late one) + SFT info; one 194A entry differs from 26AS.
+    `securities`: sale of securities reported by the broker (SFT-017), one row per lot ({date, amount, source})."""
     groups: OrderedDict = OrderedDict()
     planted = []
     a_entries = [e for e in sc.tds_entries if e.section == "194A"]
@@ -220,6 +295,10 @@ def ais_groups(sc: Scenario) -> tuple[list[dict], list[dict]]:
         g["rows"].append({"date": e.date, "amount": amt, "tds": e.tds, "quarter": quarter_of(e.date)})
     for s in sc.sft:
         g = groups.setdefault((s["code"], s["source"]), {"code": s["code"], "desc": s["desc"],
+                                                         "source": s["source"].upper(), "tax_id": None, "rows": []})
+        g["rows"].append({"date": s["date"], "amount": s["amount"], "tds": None, "quarter": quarter_of(s["date"])})
+    for s in securities or []:
+        g = groups.setdefault(("SFT-017", s["source"]), {"code": "SFT-017", "desc": SECURITIES_DESC,
                                                          "source": s["source"].upper(), "tax_id": None, "rows": []})
         g["rows"].append({"date": s["date"], "amount": s["amount"], "tds": None, "quarter": quarter_of(s["date"])})
     return list(groups.values()), planted
@@ -240,8 +319,9 @@ def _ais_truth(sc, groups, fmt):
         **{f"summary.{k}": v for k, v in summary.items()}}, "transactions": txns}
 
 
-def ais_json(sc: Scenario, filename: str, *, corrupt_summary: bool = False) -> SyntheticFile:
-    groups, planted = ais_groups(sc)
+def ais_json(sc: Scenario, filename: str, *, corrupt_summary: bool = False,
+             securities: list[dict] | None = None) -> SyntheticFile:
+    groups, planted = ais_groups(sc, securities)
     tds_info, sft_info, summary = [], [], OrderedDict()
     for n, g in enumerate(groups, start=1):
         rows = [{"srNo": k, "quarter": r["quarter"], "dateOfPaymentCredit": f"{r['date']:%d/%m/%Y}",
@@ -311,11 +391,11 @@ def ais_summary_pdf(sc: Scenario, filename: str) -> SyntheticFile:
 # ---------------------------------------------------------------- TIS
 
 TIS_CATEGORY = {"TDS-192": "Salary", "TDS-194A": "Interest from deposit", "TDS-194J": "Receipts for professional services",
-                "SFT-016(SB)": "Interest from savings bank", "SFT-015": "Dividend"}
+                "SFT-016(SB)": "Interest from savings bank", "SFT-015": "Dividend", "SFT-017": SECURITIES_DESC}
 
 
-def tis_rows(sc: Scenario) -> list[dict]:
-    groups, _ = ais_groups(sc)
+def tis_rows(sc: Scenario, securities: list[dict] | None = None) -> list[dict]:
+    groups, _ = ais_groups(sc, securities)
     cats: OrderedDict = OrderedDict()
     for g in groups:
         c = cats.setdefault(TIS_CATEGORY[g["code"]], {"category": TIS_CATEGORY[g["code"]], "processed": 0})
@@ -352,8 +432,8 @@ def tis_pdf(sc: Scenario, filename: str) -> SyntheticFile:
     return SyntheticFile(filename, b.finish(), "tis", _tis_truth(sc, rows, "pdf"))
 
 
-def tis_csv(sc: Scenario, filename: str) -> SyntheticFile:
-    rows = tis_rows(sc)
+def tis_csv(sc: Scenario, filename: str, *, securities: list[dict] | None = None) -> SyntheticFile:
+    rows = tis_rows(sc, securities)
     out = [[WATERMARK], ["Taxpayer Information Summary (TIS)"], ["PAN", sc.taxpayer.pan], ["Name", sc.taxpayer.name],
            ["Financial Year", sc.fy], ["Assessment Year", sc.ay], [],
            ["Sr No", "Information Category", "Processed Value", "Accepted Value", "Derived Value"]]

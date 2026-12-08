@@ -6,6 +6,12 @@ const nextConfig: NextConfig = {
   transpilePackages: ["@taxai/shared-ts"],
   outputFileTracingRoot: path.join(__dirname, "../.."),
   poweredByHeader: false,
+  // Hosted demo (e.g. Vercel + Render): the browser only talks to the web origin, which forwards /v1 to the API,
+  // so the session cookie stays first-party. Build with NEXT_PUBLIC_API_URL=same-origin and API_PROXY_TARGET=<api origin>.
+  async rewrites() {
+    const target = process.env.API_PROXY_TARGET?.replace(/\/+$/, "");
+    return target ? [{ source: "/v1/:path*", destination: `${target}/v1/:path*` }] : [];
+  },
   async headers() {
     return [
       {

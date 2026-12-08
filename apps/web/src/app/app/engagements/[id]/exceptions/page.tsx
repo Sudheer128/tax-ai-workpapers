@@ -130,6 +130,7 @@ function ExceptionDetail({ x, onChange }: { x: ReconException; onChange: (x: Rec
           <ErrorBox error={ai.error ?? approveAi.error} />
           {explain ? (
             <div className="mt-2 space-y-2 text-sm">
+              {explain.fallback && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">The {explain.fallback.rejected_route} answer was discarded because it failed the evidence check{explain.fallback.numbers.length ? ` (numbers not in the evidence: ${explain.fallback.numbers.join(", ")})` : ""}. Showing the rule-based explanation instead.</p>}
               <p className="whitespace-pre-wrap">{explain.text}</p>
               {explain.hypotheses.length > 0 && <div><p className="text-xs font-semibold uppercase text-slate-600">Possible causes (unverified)</p><ul className="list-disc pl-5">{explain.hypotheses.map((h, i) => <li key={i}>{h.text} <span className="text-xs text-slate-600">({h.likelihood}{h.citations.length ? `; ${h.citations.join(", ")}` : ""})</span></li>)}</ul></div>}
               {explain.next_evidence.length > 0 && <div><p className="text-xs font-semibold uppercase text-slate-600">Evidence that would settle it</p><ul className="list-disc pl-5">{explain.next_evidence.map((h, i) => <li key={i}>{h}</li>)}</ul></div>}

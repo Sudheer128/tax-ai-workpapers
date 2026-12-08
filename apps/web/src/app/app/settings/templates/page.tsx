@@ -22,7 +22,7 @@ export default function Templates() {
 
   return (
     <>
-      <Card title="Describe a schedule (F-038)">
+      <Card title="Describe a schedule">
         <form className="space-y-2" onSubmit={(ev: FormEvent) => { ev.preventDefault(); void compose.run(); }}>
           <label htmlFor="desc" className="text-sm font-medium">What should the workpaper contain?</label>
           <Textarea id="desc" rows={4} value={desc} onChange={(ev) => setDesc(ev.target.value)} placeholder="e.g. A TDS schedule by section with deductor TAN, amount paid, TDS deducted from 26AS, and the difference versus books, totalled per section." />
@@ -36,6 +36,7 @@ export default function Templates() {
             {!!v?.warnings.length && <ul className="list-disc pl-5 text-sm text-amber-900">{v.warnings.map((x, i) => <li key={i}>{typeof x === "string" ? x : JSON.stringify(x)}</li>)}</ul>}
             {out.preview && <p className="text-sm text-slate-700">Preview on live data: {out.preview.sheets.map((s) => `${s.name} (${s.rows} rows)`).join(", ")} · {out.preview.linked_figures} figures linked to evidence.</p>}
             <p className="text-xs text-slate-600">{out.label} by {out.model} via {out.route}. {out.next_step}</p>
+            {out.fallback && <p className="rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">The {out.fallback.rejected_route} draft failed validation ({out.fallback.errors.length} problem{out.fallback.errors.length === 1 ? "" : "s"}), so a draft built from the keywords in your description is shown instead. Edit the description to be more specific if it is not what you need.</p>}
             <p className="text-xs text-slate-600">Checked: every field exists in the canonical schema, formulas compile, and every source resolves. Templates are declarative (no code), so they are sandboxed by design.</p>
             <pre className="max-h-96 overflow-auto rounded bg-slate-900 p-3 text-xs text-slate-100">{JSON.stringify(out.draft, null, 2)}</pre>
             {v?.ok && (

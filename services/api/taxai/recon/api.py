@@ -175,6 +175,14 @@ def create_reconciliation(engagement_id: uuid.UUID, body: ReconIn, c: Ctx = Depe
     return run_out(run)
 
 
+@router.get("/engagements/{engagement_id}/reconciliations/available")
+def available_reconciliations(engagement_id: uuid.UUID, c: Ctx = Depends(ctx)):
+    """Which kinds can run on the documents held now: [{kind, label, ready, missing, sources_found}].
+    POST /reconciliations for a kind that is not ready answers 409 with the same `missing` list."""
+    c.require("read")
+    return service.readiness(c.db, get_engagement(c, engagement_id))
+
+
 @router.get("/engagements/{engagement_id}/reconciliations")
 def list_reconciliations(engagement_id: uuid.UUID, kind: str | None = None, c: Ctx = Depends(ctx)):
     c.require("read")

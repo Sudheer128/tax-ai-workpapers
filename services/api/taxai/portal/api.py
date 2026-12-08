@@ -101,7 +101,7 @@ def create_request(body: RequestIn, c: Ctx = Depends(ctx)):
             m = draft(c.db, c.firm_id, c.user_id, channel="email", recipient=u.email, engagement_id=e.id,
                       subject=f"Documents requested: {body.title}",
                       body=f"{body.message or 'Please upload the following documents:'}\n\n{lines}\n\n"
-                           f"Upload securely at {web}/portal/requests/{r.id}")
+                           f"Upload securely at {web}/app/portal (sign in with this email address)")
             drafts.append(str(m.id))
     return {**request_out(c, r), "outbox_drafts": drafts}
 

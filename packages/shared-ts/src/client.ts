@@ -81,7 +81,7 @@ export class ApiError extends Error {
 }
 
 type Query = Record<string, string | number | boolean | null | undefined>;
-interface ReqOpts { query?: Query; body?: unknown; form?: FormData; signal?: AbortSignal; headers?: Record<string, string> }
+interface ReqOpts { query?: Query; body?: unknown; form?: FormData; bytes?: Blob; signal?: AbortSignal; headers?: Record<string, string> }
 
 export interface Download { blob: Blob; filename: string | null; contentType: string | null }
 
@@ -140,7 +140,10 @@ export function createApiClient(opts: ApiClientOptions) {
     const h = await headers(o.headers);
     let body: BodyInit | undefined;
     if (o.form) body = o.form;
-    else if (o.body !== undefined) {
+    else if (o.bytes) {
+      h["Content-Type"] = "application/octet-stream";
+      body = o.bytes;
+    } else if (o.body !== undefined) {
       h["Content-Type"] = "application/json";
       body = JSON.stringify(o.body);
     }
@@ -213,6 +216,36 @@ export function createApiClient(opts: ApiClientOptions) {
     return postForm<M.UploadOut>(`/engagements/${id(engagementId)}/documents`, form, o);
   }
 
+  /**
+   * Resumable upload (browser File/Blob only): sends the file in chunks; after a dropped connection call again with
+   * `resumeId` (reported through `onSession`) to continue from the bytes the server already has.
+   */
+  async function uploadResumable(engagementId: string, file: Blob, name: string,
+    o: UploadOptions & { resumeId?: string | null; onSession?: (uploadId: string) => void } = {}): Promise<M.UploadResult> {
+    let s = o.resumeId ? await get<M.UploadSession>(`/uploads/${id(o.resumeId)}`) : null;
+    if (!s || s.status === "aborted") {
+      s = await post<M.UploadSession>(`/engagements/${id(engagementId)}/uploads`,
+        { filename: name, size_bytes: file.size, source: o.source ?? "upload", entity_id: o.entityId ?? null });
+    }
+    o.onSession?.(s.id);
+    let received = s.received;
+    while (s.status === "open" && received < file.size) {
+      o.onProgress?.(received / file.size);
+      try {
+        s = await req<M.UploadSession>("PUT", `/uploads/${id(s.id)}/chunk`,
+          { query: { offset: received }, bytes: file.slice(received, received + s.chunk_size), signal: o.signal });
+        received = s.received;
+      } catch (e) {
+        const at = e instanceof ApiError && e.status === 409 ? (e.detail as { received?: number } | null)?.received : undefined;
+        if (typeof at !== "number") throw e;
+        received = at;  // the server already had this chunk: continue from its offset
+      }
+    }
+    const out = await post<M.UploadResult>(`/uploads/${id(s.id)}/complete`);
+    o.onProgress?.(1);
+    return out;
+  }
+
   return {
     url, req, raw, download, get, post, patch, put, del, postForm,
 
@@ -234,6 +267,10 @@ export function createApiClient(opts: ApiClientOptions) {
       create: (b: M.ClientIn) => post<M.Client>("/clients", b),
       entities: (clientId: string) => get<M.Entity[]>(`/clients/${id(clientId)}/entities`),
       createEntity: (clientId: string, b: M.EntityIn) => post<{ id: string }>(`/clients/${id(clientId)}/entities`, b),
+      /** Upload trust gate: a firm user confirms the firm may process this client's documents. */
+      dataConsent: (clientId: string) => get<M.ClientDataConsent>(`/clients/${id(clientId)}/data-consent`),
+      setDataConsent: (clientId: string, accept: boolean, statementVersion?: string) =>
+        post<M.ClientDataConsent>(`/clients/${id(clientId)}/data-consent`, { accept, statement_version: statementVersion }),
       /** DPDP erasure: requires the exact client name as confirmation. */
       erase: (clientId: string, b: { confirm_client_name: string; reason: string }) => post<Record<string, unknown>>(`/privacy/clients/${id(clientId)}/erase`, b),
     },
@@ -260,6 +297,8 @@ export function createApiClient(opts: ApiClientOptions) {
     documents: {
       list: (eid: string) => get<M.Document[]>(`/engagements/${id(eid)}/documents`),
       upload: uploadOne,
+      uploadResumable,
+      abortUpload: (uploadId: string) => del<M.UploadSession>(`/uploads/${id(uploadId)}`),
       get: (did: string) => get<M.Document>(`/documents/${id(did)}`),
       file: (did: string) => download(`/documents/${id(did)}/file`),
       pages: (did: string) => get<M.PageInfo[]>(`/documents/${id(did)}/pages`),
@@ -279,6 +318,8 @@ export function createApiClient(opts: ApiClientOptions) {
       queue: (eid: string) => get<M.ReviewQueueItem[]>(`/engagements/${id(eid)}/review-queue`),
       updateField: (fid: string, b: M.FieldPatch) => patch<M.ExtractedField>(`/fields/${id(fid)}`, b),
       evidence: (refType: M.EvidenceRefType, refId: string) => get<M.Evidence>(`/evidence/${refType}/${id(refId)}`),
+      /** `previewUrl` is Evidence.preview_url, or built from a document id and snippet location. */
+      sourcePreview: (previewUrl: string) => get<M.SourcePreview>(previewUrl),
       evalsLatest: (pack?: string) => get<M.EvalRun>("/evals/latest", { pack }),
       evalsRun: (pack = "builtin") => post<M.EvalRun>("/evals/run", { pack }),
     },
@@ -287,7 +328,9 @@ export function createApiClient(opts: ApiClientOptions) {
       transactions: (eid: string, q: { source_kind?: M.SourceKind; include_superseded?: boolean; limit?: number; offset?: number } = {}) =>
         get<M.Transaction[]>(`/engagements/${id(eid)}/transactions`, q),
       updateTransaction: (tid: string, b: M.TransactionPatch) => patch<M.Transaction>(`/transactions/${id(tid)}`, b),
+      /** 409 (detail.missing) when the kind is not ready; check `available` first. */
       run: (eid: string, kind: M.ReconKind) => post<M.ReconRun>(`/engagements/${id(eid)}/reconciliations`, { kind }),
+      available: (eid: string) => get<M.ReconAvailability[]>(`/engagements/${id(eid)}/reconciliations/available`),
       runs: (eid: string, kind?: M.ReconKind) => get<M.ReconRun[]>(`/engagements/${id(eid)}/reconciliations`, { kind }),
       getRun: (rid: string) => get<M.ReconRun>(`/reconciliations/${id(rid)}`),
       matches: (rid: string) => get<M.Match[]>(`/reconciliations/${id(rid)}/matches`),
@@ -307,6 +350,8 @@ export function createApiClient(opts: ApiClientOptions) {
 
     workpapers: {
       templates: () => get<M.Template[]>("/templates"),
+      /** Templates for one engagement: whether each suits its type and whether its documents can fill it. */
+      engagementTemplates: (eid: string) => get<M.EngagementTemplate[]>(`/engagements/${id(eid)}/workpaper-templates`),
       template: (code: string, version?: string) => get<M.Template>(`/templates/${id(code)}`, { version }),
       generate: (eid: string, templateCode: string, version?: string) => post<M.Workpaper>(`/engagements/${id(eid)}/workpapers`, { template_code: templateCode, version }),
       list: (eid: string) => get<M.Workpaper[]>(`/engagements/${id(eid)}/workpapers`),

@@ -38,7 +38,7 @@ def bank_setup(app):
 def test_F022_bank_vs_books_mismatch_amount_and_row_evidence_visible(bank_setup):
     a, eid, bank, ledger, bdoc, ldoc = bank_setup
     r = run(a, eid, "bank_vs_books")
-    assert r["rule_pack"] == "IN-ITA1961-FY2025-26@0.1.0" and r["engine_version"] == "recon-1.0.0"
+    assert r["rule_pack"] == "IN-ITA1961-FY2025-26@0.1.0" and r["engine_version"] == "recon-1.1.0"
     assert len(r["input_hash"]) == 64
     s = r["summary"]
     assert s["matched"] == 3 and s["exceptions"] == 5 and s["exceptions_open"] == 5
@@ -112,15 +112,16 @@ def test_superseded_rows_skipped_and_obsolete_exceptions_restored(app):
     eid = new_engagement(a)["engagement"]["id"]
     seed(a, eid, "bank", [{"txn_date": "2025-09-01", "description": "INT CR", "amount_paise": 124_500,
                            "direction": "cr"}])
+    seed(a, eid, "ledger", [{"txn_date": "2025-12-15", "description": "Office rent", "amount_paise": 2_000_000,
+                             "direction": "cr"}])  # books must exist for the kind to be ready
     run(a, eid, "bank_vs_books")
-    (miss,) = excs(a, eid)
-    assert miss["kind"] == "missing_in_books"
+    (miss,) = excs(a, eid, kind="missing_in_books")
     a.post(f"/v1/exceptions/{miss['id']}/resolve", json={"disposition": "timing_difference",
                                                          "reason": "Interest booked at year end"})
     _, (lid,) = seed(a, eid, "ledger", [{"txn_date": "2025-09-01", "description": "Interest", "amount_paise": 124_500,
                                          "direction": "dr"}])
     r = run(a, eid, "bank_vs_books")
-    assert r["summary"]["matched"] == 1 and excs(a, eid) == []
+    assert r["summary"]["matched"] == 1 and excs(a, eid, kind="missing_in_books") == []
     obsolete = excs(a, eid, status="obsolete")
     assert [x["id"] for x in obsolete] == [miss["id"]]
     from taxai.models import Transaction
@@ -128,7 +129,7 @@ def test_superseded_rows_skipped_and_obsolete_exceptions_restored(app):
         db.get(Transaction, uuid.UUID(lid)).superseded = True
     r = run(a, eid, "bank_vs_books")
     assert r["summary"]["matched"] == 0
-    (back,) = excs(a, eid)
+    (back,) = excs(a, eid, kind="missing_in_books")
     assert back["id"] == miss["id"] and back["status"] == "resolved"  # prior status restored
 
 
@@ -238,6 +239,7 @@ def test_rule_pack_selected_by_tax_law_and_year(app):
     e26 = new_engagement(a, fy="2026-27")["engagement"]
     assert e26["tax_law"] == "ITA2025"
     seed(a, e26["id"], "bank", [{"txn_date": "2026-04-10", "amount_paise": 10_000, "direction": "cr"}])
+    seed(a, e26["id"], "ledger", [{"txn_date": "2026-04-10", "amount_paise": 10_000, "direction": "dr"}])
     r = run(a, e26["id"], "bank_vs_books")
     assert r["rule_pack"].startswith("IN-ITA2025-TY2026-27@")
     old = new_engagement(a, fy="2023-24", client_name="Old Year")["engagement"]
@@ -252,7 +254,9 @@ def test_rule_packs_api(app):
     packs = {p["code"]: p for p in a.get("/v1/rule-packs").json()}
     p = packs["IN-ITA1961-FY2025-26"]
     assert p["status"] == "draft" and p["sme_approval_required"] and p["tax_law"] == "ITA1961"
-    assert set(p["kinds"]) == {"bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books"}
+    assert set(p["kinds"]) == {"bank_vs_books", "ais_vs_books", "26as_vs_books", "form16_vs_26as", "gstr2b_vs_books",
+                               "form16_vs_salary_slips", "ais_vs_26as", "tis_vs_ais", "ais_interest_vs_bank",
+                               "capital_gains_vs_ais", "rent_vs_hra"}
     full = a.get("/v1/rule-packs/IN-ITA2025-TY2026-27").json()
     assert full["content"]["kinds"]["26as_vs_books"]["legs"][0]["section_aliases"]["194J"] == "393"
     assert a.get("/v1/rule-packs/NOPE").status_code == 404

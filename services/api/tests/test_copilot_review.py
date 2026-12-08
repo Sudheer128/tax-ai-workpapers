@@ -56,6 +56,25 @@ def test_F032_numeric_consistency_check_rejects_invented_numbers(app, monkeypatc
     assert any(e["action"] == "exception.ai_explanation_rejected" for e in a.get("/v1/audit").json())
 
 
+def test_F032_rejected_external_answer_falls_back_to_rule_based(app, monkeypatch):
+    a, eid, x, left, right = _mismatch(app)
+    from taxai.copilot import explain as explain_mod
+    bad = {"summary": "Mismatch on the 16th.", "hypotheses": [{"hypothesis": "Bank charges of 750.00 were deducted.",
+                                                               "evidence": ["E1"], "likelihood": "high"}],
+           "next_evidence": ["Bank advice"]}
+    monkeypatch.setattr(explain_mod.gateway, "complete",
+                        lambda *a_, **kw: AIResult(text=json.dumps(bad), data=bad, model="gemini-x", route="gemini"))
+    r = a.post(f"/v1/exceptions/{x}/explain")
+    assert r.status_code == 200, r.text
+    ex = r.json()
+    assert ex["route"] == "offline" and ex["numeric_check"] == "passed"
+    assert ex["fallback"]["reason"] == "numeric_inconsistency" and ex["fallback"]["rejected_route"] == "gemini"
+    assert "750.00" in ex["fallback"]["numbers"] and "750.00" not in json.dumps(ex["hypotheses"])
+    assert "500.00" in ex["hypotheses"][0]["text"]
+    assert get_row(a, ReconException, x).amount_paise == 50000
+    assert any(e["action"] == "exception.ai_explanation_rejected" for e in a.get("/v1/audit").json())
+
+
 def test_F032_hypotheses_must_cite_evidence(app, monkeypatch):
     a, eid, x, _, _ = _mismatch(app)
     data = {"summary": "s", "hypotheses": [{"hypothesis": "Timing.", "evidence": ["E9"], "likelihood": "low"}],

@@ -88,7 +88,8 @@
           "missing_right_kind": "missing_in_ais",
           "mismatch_kind": "amount_mismatch",
           "similarity_min": 60,
-          "max_candidates": 5
+          "max_candidates": 5,
+          "right_scope": "income_ledgers"
         }
       ]
     },
@@ -134,7 +135,8 @@
           "missing_right_kind": "missing_in_26as",
           "mismatch_kind": "tds_mismatch",
           "similarity_min": 60,
-          "max_candidates": 5
+          "max_candidates": 5,
+          "right_scope": "income_ledgers"
         }
       ]
     },
@@ -260,6 +262,390 @@
           "mismatch_kind": "invoice_value_mismatch",
           "period_mismatch_kind": "invoice_period_mismatch",
           "similarity_min": 70,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "form16_vs_salary_slips": {
+      "label": "Form 16 vs salary slips",
+      "legs": [
+        {
+          "name": "form16_vs_salary_slips",
+          "left": [
+            "form16"
+          ],
+          "right": [
+            "salary_slip"
+          ],
+          "left_label": "Form 16 (Part A)",
+          "right_label": "salary slips",
+          "description": "Salary paid and TDS per FY quarter: each Form 16 Part A quarter vs the monthly salary slips of that quarter (gross earnings, TDS). The leg totals give the annual difference.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [],
+          "period": "quarter",
+          "aggregate_by": [
+            "period"
+          ],
+          "mismatch_keys": [
+            "period"
+          ],
+          "group_by": [
+            "period"
+          ],
+          "section_aliases": {},
+          "missing_left_kind": "missing_salary_slips",
+          "missing_right_kind": "missing_in_form16",
+          "mismatch_kind": "salary_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        },
+        {
+          "name": "26as_salary_vs_salary_slips",
+          "left": [
+            "26as"
+          ],
+          "right": [
+            "salary_slip"
+          ],
+          "optional": true,
+          "left_label": "Form 26AS salary TDS",
+          "right_label": "salary slips",
+          "description": "Runs when Form 26AS holds salary TDS: month by month, the salary credited and TDS reported by the employer vs that month's slip, so a missing month or a slip whose TDS was not deposited is named.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [],
+          "period": "month",
+          "aggregate_by": [
+            "period"
+          ],
+          "mismatch_keys": [
+            "period"
+          ],
+          "group_by": [
+            "period"
+          ],
+          "section_aliases": {},
+          "left_filter": {
+            "section_in": [
+              "192"
+            ]
+          },
+          "missing_left_kind": "missing_salary_slip",
+          "missing_right_kind": "missing_in_26as",
+          "mismatch_kind": "tds_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "ais_vs_26as": {
+      "label": "AIS vs Form 26AS",
+      "legs": [
+        {
+          "name": "ais_vs_26as",
+          "left": [
+            "ais"
+          ],
+          "right": [
+            "26as"
+          ],
+          "left_label": "AIS (TDS)",
+          "right_label": "Form 26AS",
+          "description": "Each AIS TDS entry vs the Form 26AS entry of the same deductor TAN + section: amount paid/credited and tax deducted, dates within 3 days. AIS information code TDS-<section> compares with the 26AS section (Income-tax Act, 1961).",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": 3,
+          "compare_tax": true,
+          "tax_tolerance_paise": 100,
+          "key_fields": [
+            "tax_id",
+            "section"
+          ],
+          "mismatch_keys": [
+            "tax_id",
+            "section"
+          ],
+          "mismatch_date_window_days": 31,
+          "group_by": [
+            "tax_id",
+            "section"
+          ],
+          "section_aliases": {
+            "TDS192": "192",
+            "TDS192A": "192A",
+            "TDS193": "193",
+            "TDS194": "194",
+            "TDS194A": "194A",
+            "TDS194B": "194B",
+            "TDS194BB": "194BB",
+            "TDS194C": "194C",
+            "TDS194D": "194D",
+            "TDS194DA": "194DA",
+            "TDS194E": "194E",
+            "TDS194EE": "194EE",
+            "TDS194G": "194G",
+            "TDS194H": "194H",
+            "TDS194I": "194I",
+            "TDS194IA": "194IA",
+            "TDS194IB": "194IB",
+            "TDS194IC": "194IC",
+            "TDS194J": "194J",
+            "TDS194K": "194K",
+            "TDS194LA": "194LA",
+            "TDS194LBA": "194LBA",
+            "TDS194M": "194M",
+            "TDS194N": "194N",
+            "TDS194O": "194O",
+            "TDS194P": "194P",
+            "TDS194Q": "194Q",
+            "TDS194R": "194R",
+            "TDS194S": "194S",
+            "TDS195": "195",
+            "TDS196A": "196A",
+            "TDS196B": "196B",
+            "TDS196C": "196C",
+            "TDS196D": "196D"
+          },
+          "left_filter": {
+            "section_in": [
+              "192",
+              "192A",
+              "193",
+              "194",
+              "194A",
+              "194B",
+              "194BB",
+              "194C",
+              "194D",
+              "194DA",
+              "194E",
+              "194EE",
+              "194G",
+              "194H",
+              "194I",
+              "194IA",
+              "194IB",
+              "194IC",
+              "194J",
+              "194K",
+              "194LA",
+              "194LBA",
+              "194M",
+              "194N",
+              "194O",
+              "194P",
+              "194Q",
+              "194R",
+              "194S",
+              "195",
+              "196A",
+              "196B",
+              "196C",
+              "196D"
+            ]
+          },
+          "missing_left_kind": "missing_in_26as",
+          "missing_right_kind": "missing_in_ais",
+          "mismatch_kind": "amount_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "tis_vs_ais": {
+      "label": "TIS vs AIS",
+      "legs": [
+        {
+          "name": "tis_vs_ais",
+          "left": [
+            "tis"
+          ],
+          "right": [
+            "ais"
+          ],
+          "left_label": "TIS (derived value)",
+          "right_label": "AIS detail",
+          "description": "Each TIS category's derived value vs the total of the AIS detail rows of that category (AIS information codes mapped onto TIS categories). A difference usually means taxpayer feedback changed the value.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "key_fields": [
+            "section"
+          ],
+          "aggregate_by": [
+            "section"
+          ],
+          "mismatch_keys": [
+            "section"
+          ],
+          "group_by": [
+            "section"
+          ],
+          "section_aliases": {
+            "TDS192": "TISSALARY",
+            "TDS194A": "TISINTDEP",
+            "TDS193": "TISINTOTHER",
+            "SFT016SB": "TISINTSB",
+            "SFT016TD": "TISINTDEP",
+            "SFT016": "TISINTOTHER",
+            "TDS194": "TISDIVIDEND",
+            "SFT015": "TISDIVIDEND",
+            "TDS194J": "TISPROFRECEIPTS",
+            "TDS194C": "TISBUSRECEIPTS",
+            "TDS194H": "TISBUSRECEIPTS",
+            "TDS194I": "TISRENT",
+            "TDS194IB": "TISRENT",
+            "SFT017": "TISSECSALE",
+            "SFT017SALE": "TISSECSALE"
+          },
+          "missing_left_kind": "missing_in_ais",
+          "missing_right_kind": "missing_in_tis",
+          "mismatch_kind": "tis_ais_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "ais_interest_vs_bank": {
+      "label": "AIS interest vs bank statements",
+      "legs": [
+        {
+          "name": "ais_interest_vs_bank",
+          "left": [
+            "ais"
+          ],
+          "right": [
+            "bank"
+          ],
+          "left_label": "AIS interest (SFT-016 / TDS 194A)",
+          "right_label": "bank interest credits",
+          "description": "Savings and deposit interest reported in AIS (net of TDS) vs interest credits in the bank statements, as annual totals per bank (the statement's bank name). When the names do not tie, both totals are reported unmatched with each other as the ranked suggestion.",
+          "direction": "any",
+          "amount_tolerance_paise": 10000,
+          "date_window_days": null,
+          "net_of_tax": "left",
+          "key_fields": [
+            "counterparty"
+          ],
+          "period": "year",
+          "aggregate_by": [
+            "counterparty",
+            "period"
+          ],
+          "mismatch_keys": [
+            "counterparty"
+          ],
+          "group_by": [
+            "counterparty"
+          ],
+          "right_counterparty_field": "bank_name",
+          "left_filter": {
+            "section_in": [
+              "SFT016SB",
+              "SFT016TD",
+              "SFT016",
+              "TDS194A"
+            ]
+          },
+          "right_filter": {
+            "direction_in": [
+              "cr"
+            ],
+            "description_matches": "(?:^|[^a-z])int(?:erest)?(?:[^a-z]|$)"
+          },
+          "missing_left_kind": "missing_in_bank",
+          "missing_right_kind": "missing_in_ais",
+          "mismatch_kind": "interest_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "capital_gains_vs_ais": {
+      "label": "Capital gains statement vs AIS",
+      "legs": [
+        {
+          "name": "capital_gains_vs_ais",
+          "left": [
+            "capital_gains"
+          ],
+          "right": [
+            "ais"
+          ],
+          "left_label": "broker capital gains (sale value)",
+          "right_label": "AIS sale of securities (SFT-017)",
+          "description": "Annual sale value in the broker's capital gains statement vs the sale of securities / units reported in AIS (SFT-017). AIS code mapping is DRAFT.",
+          "direction": "any",
+          "amount_tolerance_paise": 100,
+          "date_window_days": null,
+          "key_fields": [],
+          "period": "year",
+          "aggregate_by": [
+            "period"
+          ],
+          "mismatch_keys": [
+            "period"
+          ],
+          "group_by": [
+            "period"
+          ],
+          "section_aliases": {
+            "SFT017SALE": "SFT017"
+          },
+          "right_filter": {
+            "section_in": [
+              "SFT017"
+            ]
+          },
+          "missing_left_kind": "missing_in_ais",
+          "missing_right_kind": "missing_in_capital_gains",
+          "mismatch_kind": "sale_value_mismatch",
+          "similarity_min": 60,
+          "max_candidates": 5
+        }
+      ]
+    },
+    "rent_vs_hra": {
+      "label": "Rent receipts vs HRA",
+      "legs": [
+        {
+          "name": "rent_vs_hra",
+          "left": [
+            "rent_receipt"
+          ],
+          "right": [
+            "salary_slip"
+          ],
+          "left_label": "rent receipts",
+          "right_label": "HRA component (salary slips)",
+          "description": "Informational: annual rent paid (receipts) vs HRA received (salary slip HRA component). The HRA exemption is the least of HRA received, rent paid less 10% of salary and 50% / 40% of salary; the Form 16 exemption figure is not extracted yet, so the reviewer judges the claim.",
+          "direction": "any",
+          "amount_tolerance_paise": 0,
+          "date_window_days": null,
+          "key_fields": [],
+          "period": "year",
+          "aggregate_by": [
+            "period"
+          ],
+          "mismatch_keys": [
+            "period"
+          ],
+          "group_by": [
+            "period"
+          ],
+          "right_amount_field": "hra_paise",
+          "informational": true,
+          "missing_left_kind": "rent_without_hra",
+          "missing_right_kind": "hra_without_rent_receipts",
+          "mismatch_kind": "rent_hra_difference",
+          "similarity_min": 60,
           "max_candidates": 5
         }
       ]

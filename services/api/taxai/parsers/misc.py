@@ -1,7 +1,13 @@
-"""Salary slip, rent receipt (English / Hindi labels) and broker capital-gains statements (PDF / CSV)."""
-import re
+"""Salary slip, rent receipt (English / Hindi labels) and broker capital-gains statements (PDF / CSV).
 
-from taxai.parsers.base import ParseResult
+Salary slips and rent receipts also yield one canonical row each (evidence = the printed total), so the
+reconciliation engine can compare them with Form 16 / 26AS and with each other (form16_vs_salary_slips,
+rent_vs_hra): a slip row is the month's gross earnings with its TDS; a receipt row is the rent for its period."""
+import calendar
+import re
+from datetime import date
+
+from taxai.parsers.base import ParseResult, TxnOut
 from taxai.parsers.common import AMT, PAN_RE, Parser, check_equal, find_table, iter_rows, pdf_txn, safe_money, tab_txn
 from taxai.parsers.layout import extract_table
 from taxai.parsers.money import parse_date
@@ -18,6 +24,7 @@ def _lbl(*alts: str) -> str:
 
 class SalarySlipParser(Parser):
     doc_type = "salary_slip"
+    source_kind = "salary_slip"
     formats = ("pdf", "image")
     keywords = [(r"salary\s+slip|pay\s*slip|वेतन\s+पर्ची", 0.7), (r"net\s+pay|शुद्ध\s+वेतन", 0.2),
                 (r"earnings|आय", 0.05), (r"provident\s+fund|basic", 0.1)]
@@ -61,11 +68,27 @@ class SalarySlipParser(Parser):
         if None not in (v["gross_earnings"], v["total_deductions"], v["net_pay"]):
             check_equal(res, "totals_mismatch", "net pay vs gross - deductions", v["net_pay"],
                         v["gross_earnings"] - v["total_deductions"], ("net_pay",))
+        self._row(res, v)
         return self.finalize(res)
+
+    @staticmethod
+    def _row(res: ParseResult, v: dict):
+        """One row for the month: gross earnings (TDS in tax_paise), dated the last day of the pay period."""
+        gross, period = res.field("gross_earnings"), res.value("pay_period")
+        if gross is None or not period:
+            return
+        y, mo = int(period[:4]), int(period[5:7])
+        res.transactions.append(TxnOut(
+            source_kind="salary_slip", row_index=0, txn_date=date(y, mo, calendar.monthrange(y, mo)[1]),
+            description=f"Salary {period}", amount_paise=gross.value_paise, direction="cr", tax_paise=v["tds"],
+            section="192", counterparty=res.value("employer_name"), page_no=gross.page_no, bbox=gross.bbox,
+            snippet=gross.snippet, extra={"period": period, "basic_paise": v["basic"], "hra_paise": v["hra"],
+                                          "net_pay_paise": v["net_pay"]}))
 
 
 class RentReceiptParser(Parser):
     doc_type = "rent_receipt"
+    source_kind = "rent_receipt"
     formats = ("pdf", "image")
     keywords = [(r"rent\s+receipt|किराया\s+रसीद", 0.75), (r"landlord|मकान\s+मालिक", 0.2), (r"\brent\b", 0.1)]
     expected = {"landlord_name": False, "landlord_pan": False, "rent_amount": True, "period_from": True, "period_to": True}
@@ -84,6 +107,14 @@ class RentReceiptParser(Parser):
         pf, pt = res.value("period_from"), res.value("period_to")
         if pf and pt and pt < pf:
             res.warn("period_inconsistent", f"period ends {pt} before it starts {pf}")
+        amt = res.field("rent_amount")
+        if amt is not None:  # rent paid (dr) for the period, dated its last day
+            res.transactions.append(TxnOut(
+                source_kind="rent_receipt", row_index=0, txn_date=pt or res.value("receipt_date"),
+                description=f"Rent {pf or '?'} to {pt or '?'}", amount_paise=amt.value_paise, direction="dr",
+                reference=res.value("receipt_no"), counterparty=res.value("landlord_name"),
+                tax_id=res.value("landlord_pan"), page_no=amt.page_no, bbox=amt.bbox, snippet=amt.snippet,
+                extra={"period_from": pf.isoformat() if pf else None, "period_to": pt.isoformat() if pt else None}))
         return self.finalize(res)
 
 

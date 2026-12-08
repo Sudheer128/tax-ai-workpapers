@@ -35,6 +35,10 @@ test("preparer to reviewer: evidence, resolution and four-eyes approval", async 
 
   // Upload the synthetic bank statement + ledger; both become ready.
   await page.goto(`${base}/documents`);
+  // Trust gate: confirm the client's data consent once before the first upload.
+  await page.getByRole("checkbox", { name: /authorised by this client/ }).check();
+  await page.getByRole("button", { name: "Confirm and enable upload" }).click();
+  await expect(page.getByRole("region", { name: "Client data consent" })).toHaveCount(0);
   await page.getByLabel("Choose files to upload").setInputFiles([BANK, LEDGER]);
   await expect(page.getByText("2 uploaded · 0 failed · 0 in progress")).toBeVisible({ timeout: 120_000 });
   const rows = page.getByRole("table", { name: "Documents" }).locator("tbody > tr");

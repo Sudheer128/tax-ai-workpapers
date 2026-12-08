@@ -7,6 +7,7 @@ import secrets
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from taxai.config import get_settings
@@ -33,30 +34,80 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _kek() -> bytes:
-    key = base64.b64decode(get_settings().master_key)
+def _decode_key(b64: str, name: str) -> bytes:
+    key = base64.b64decode(b64)
     if len(key) != 32:
-        raise RuntimeError("TAXAI_MASTER_KEY must be 32 bytes base64")
+        raise RuntimeError(f"{name} must be 32 bytes base64")
     return key
+
+
+def key_id(key: bytes) -> bytes:
+    """8-byte fingerprint stored in each blob so the right KEK is found after a rotation."""
+    return hashlib.sha256(b"taxai-kek|" + key).digest()[:8]
+
+
+def _kek() -> bytes:
+    return _decode_key(get_settings().master_key, "TAXAI_MASTER_KEY")
+
+
+def current_key_id() -> str:
+    return key_id(_kek()).hex()
+
+
+def _keyring() -> list[bytes]:
+    """Current KEK first, then retired ones (TAXAI_PREVIOUS_MASTER_KEYS) that can still decrypt old blobs."""
+    prev = [k.strip() for k in get_settings().previous_master_keys.split(",") if k.strip()]
+    return [_kek()] + [_decode_key(k, "TAXAI_PREVIOUS_MASTER_KEYS entry") for k in prev]
+
+
+def _wrap(dk: bytes) -> bytes:
+    kek, nk = _kek(), os.urandom(12)
+    return b"TXE2" + key_id(kek) + nk + AESGCM(kek).encrypt(nk, dk, b"dk")
+
+
+def _unwrap(blob: bytes) -> tuple[bytes, bytes]:
+    """-> (data key, rest of blob after the key header). Accepts TXE1 (before rotation support) and TXE2."""
+    if blob[:4] == b"TXE2":
+        kid, nk, wrapped, rest = blob[4:12], blob[12:24], blob[24:72], blob[72:]
+        for kek in _keyring():
+            if key_id(kek) == kid:
+                return AESGCM(kek).decrypt(nk, wrapped, b"dk"), rest
+        raise ValueError("blob was encrypted with a master key that is not configured")
+    if blob[:4] == b"TXE1":
+        nk, wrapped, rest = blob[4:16], blob[16:64], blob[64:]
+        for kek in _keyring():
+            try:
+                return AESGCM(kek).decrypt(nk, wrapped, b"dk"), rest
+            except InvalidTag:
+                continue
+        raise ValueError("blob was encrypted with a master key that is not configured")
+    raise ValueError("unknown blob format")
 
 
 def encrypt_blob(data: bytes) -> bytes:
     """Envelope encryption: random data key encrypts the blob, KEK encrypts the data key.
 
-    Layout: b"TXE1" | 12B nonce_k | 48B wrapped_key | 12B nonce_d | ciphertext
+    Layout: b"TXE2" | 8B key id | 12B nonce_k | 48B wrapped_key | 12B nonce_d | ciphertext
+    (legacy b"TXE1" blobs have no key id and are still read).
     """
     dk = AESGCM.generate_key(bit_length=256)
-    nk, nd = os.urandom(12), os.urandom(12)
-    wrapped = AESGCM(_kek()).encrypt(nk, dk, b"dk")
-    return b"TXE1" + nk + wrapped + nd + AESGCM(dk).encrypt(nd, data, None)
+    nd = os.urandom(12)
+    return _wrap(dk) + nd + AESGCM(dk).encrypt(nd, data, None)
 
 
 def decrypt_blob(blob: bytes) -> bytes:
-    if blob[:4] != b"TXE1":
-        raise ValueError("unknown blob format")
-    nk, wrapped, nd, ct = blob[4:16], blob[16:64], blob[64:76], blob[76:]
-    dk = AESGCM(_kek()).decrypt(nk, wrapped, b"dk")
+    dk, rest = _unwrap(blob)
+    nd, ct = rest[:12], rest[12:]
     return AESGCM(dk).decrypt(nd, ct, None)
+
+
+def rewrap_blob(blob: bytes) -> bytes | None:
+    """Re-wrap the data key under the current KEK (key rotation). The payload is not re-encrypted.
+    Returns None when the blob already uses the current key."""
+    if blob[:4] == b"TXE2" and blob[4:12] == key_id(_kek()):
+        return None
+    dk, rest = _unwrap(blob)
+    return _wrap(dk) + rest
 
 
 def encrypt_str(s: str) -> str:

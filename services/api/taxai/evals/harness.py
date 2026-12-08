@@ -19,8 +19,8 @@ from taxai.docai import ENGINE_VERSION, engine
 from taxai.docai import classify as classifymod
 from taxai.docai import text as textmod
 from taxai.docai.extract import citation_valid
-from taxai.docai.fields import (DATE_PATTERNS, ascii_digits, critical_keys, parse_date, parse_money, specs_for,
-                                text_in, values_equal)
+from taxai.docai.fields import (DATE_PATTERNS, ascii_digits, critical_keys, is_other, parse_date, parse_money,
+                                specs_for, text_in, values_equal)
 from taxai.evals.gold import GoldDoc, load
 
 log = logging.getLogger("taxai.evals")
@@ -105,6 +105,8 @@ def evaluate_doc(gd: GoldDoc) -> dict:
         if predicted_type not in ("unknown", "other") else []
     by_key: dict[str, dict] = {}
     for f in fields:
+        if is_other(f["field_key"]):
+            continue  # generic `other.*` captures are not claims about the field catalogue: not scored
         if _pred_value(f) is not None and f["field_key"] not in by_key:
             by_key[f["field_key"]] = f
     # the same criticality rule the pipeline routes with (canonical parser keys first)

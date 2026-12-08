@@ -76,7 +76,7 @@ def test_T002_parser_recovers_truth_exact_paise(f):
     assert res.parser_version
 
 
-@pytest.mark.parametrize("pack", ["bank_vs_books", "gst", "multilingual", "ais_26as", "demo"])
+@pytest.mark.parametrize("pack", ["bank_vs_books", "gst", "multilingual", "ais_26as", "demo", "income"])
 def test_parsers_recover_truth_across_packs(pack):
     for f in _pack(pack):
         res = _parse(f)

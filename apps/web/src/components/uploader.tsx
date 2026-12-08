@@ -1,11 +1,12 @@
 "use client";
 /**
  * Multi-file / folder upload with per-file progress, errors and retry (F-003, F-005).
- * Each file is its own request, so one failure never affects the others. Credits and limits are shown
+ * Each file is its own request, so one failure never affects the others. Files from RESUMABLE_MB up are sent in
+ * chunks, and Retry continues from the bytes the server already has. Credits and limits are shown
  * before anything is sent (F-055).
  */
 import { useCallback, useRef, useState, type DragEvent } from "react";
-import type { BillingPlan, Document, DocSource } from "@taxai/shared-ts";
+import type { BillingPlan, ClientDataConsent, Document, DocSource } from "@taxai/shared-ts";
 import { ApiError, api, errorMessage } from "@/lib/api";
 import { useQuery } from "@/lib/hooks";
 import { track } from "@/lib/analytics";
@@ -13,8 +14,9 @@ import { Badge, Button, Progress, cx, fmtBytes } from "./ui";
 
 export const ALLOWED_EXT = ["pdf", "png", "jpg", "jpeg", "xlsx", "csv", "json", "txt", "xml"];
 export const MAX_MB = 50;
+const RESUMABLE_MB = 5;
 
-type Item = { key: string; file: File; name: string; progress: number; state: "queued" | "uploading" | "done" | "error"; error?: string; doc?: Document };
+type Item = { key: string; file: File; name: string; progress: number; state: "queued" | "uploading" | "done" | "error"; error?: string; doc?: Document; uploadId?: string };
 
 function precheck(f: File): string | null {
   const ext = f.name.split(".").pop()?.toLowerCase() ?? "";
@@ -33,6 +35,24 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
   const fileRef = useRef<HTMLInputElement>(null);
   const dirRef = useRef<HTMLInputElement>(null);
   const plan = useQuery<BillingPlan>(() => api.platform.billingPlan(), [], !compact);
+  // Trust gate: firm users confirm the client's authorisation once before uploading real documents.
+  const gated = !uploadFn && (source === "upload" || source === "mobile");
+  const consent = useQuery<ClientDataConsent>(async () => {
+    const e = await api.engagements.get(engagementId);
+    return api.clients.dataConsent(e.client_id);
+  }, [engagementId], gated);
+  const reloadConsent = consent.reload;
+  const [agree, setAgree] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const blocked = gated && (consent.loading || (!!consent.data?.required && !consent.data.accepted));
+  async function confirmConsent() {
+    if (!consent.data) return;
+    setSaving(true);
+    try {
+      await api.clients.setDataConsent(consent.data.client_id, true, consent.data.statement_version);
+      await consent.reload();
+    } catch (e) { setFatal(e); } finally { setSaving(false); }
+  }
 
   const patch = (key: string, p: Partial<Item>) => setItems((prev) => prev.map((i) => (i.key === key ? { ...i, ...p } : i)));
 
@@ -41,7 +61,14 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
     try {
       let doc: Document | undefined;
       if (uploadFn) doc = await uploadFn(it.file, (f) => patch(it.key, { progress: f }));
-      else {
+      else if (it.file.size >= RESUMABLE_MB * 1024 * 1024) {
+        const r = await api.documents.uploadResumable(engagementId, it.file, it.name, {
+          source, entityId, resumeId: it.uploadId, onProgress: (f) => patch(it.key, { progress: f }),
+          onSession: (uploadId) => { it.uploadId = uploadId; patch(it.key, { uploadId }); },
+        });
+        if (!r.ok) throw new Error(r.error ?? "Rejected by the server");
+        doc = r.document;
+      } else {
         const out = await api.documents.upload(engagementId, it.file, it.name, { source, entityId, onProgress: (f) => patch(it.key, { progress: f }) });
         const r = out.results[0];
         if (!r?.ok) throw new Error(r?.error ?? "Rejected by the server");
@@ -51,11 +78,13 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
       if (doc) onUploaded?.(doc);
     } catch (e) {
       if (e instanceof ApiError && (e.status === 402 || e.status === 403 || e.status === 401)) setFatal(e);
+      if (e instanceof ApiError && e.status === 428) void reloadConsent();
       patch(it.key, { state: "error", error: errorMessage(e) });
     }
-  }, [engagementId, source, entityId, onUploaded, uploadFn]);
+  }, [engagementId, source, entityId, onUploaded, uploadFn, reloadConsent]);
 
   async function addFiles(list: FileList | File[]) {
+    if (blocked) return;
     setFatal(null);
     const files = Array.from(list);
     const fresh: Item[] = files.map((f, i) => {
@@ -96,8 +125,19 @@ export function Uploader({ engagementId, source = "upload", onUploaded, entityId
           {outOfCredits && <a href="/app/settings/billing" className="font-medium underline">Top up before uploading</a>}
         </div>
       )}
-      <div onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
-        className={cx("rounded-lg border-2 border-dashed p-6 text-center transition", drag ? "border-brand bg-blue-50" : "border-slate-300 bg-white")}>
+      {gated && consent.data?.required && !consent.data.accepted && (
+        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950" role="region" aria-label="Client data consent">
+          <p className="font-medium">Before uploading this client’s documents</p>
+          <label className="mt-2 flex items-start gap-2">
+            <input type="checkbox" className="mt-1" checked={agree} onChange={(e) => setAgree(e.target.checked)} />
+            <span>{consent.data.statement}</span>
+          </label>
+          <Button className="mt-2" size="sm" disabled={!agree} busy={saving} onClick={() => void confirmConsent()}>Confirm and enable upload</Button>
+          <p className="mt-1 text-xs text-amber-900">Recorded once per client, with your name and the time, in the audit log.</p>
+        </div>
+      )}
+      <div aria-disabled={blocked} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}
+        className={cx("rounded-lg border-2 border-dashed p-6 text-center transition", drag ? "border-brand bg-blue-50" : "border-slate-300 bg-white", blocked && "pointer-events-none opacity-50")}>
         <p className="text-sm font-medium text-slate-900">Drag files or a whole folder here</p>
         <p className="mt-1 text-xs text-slate-600">PDF, JPG, PNG, XLSX, CSV, JSON, XML · virus, type and size checked on the server</p>
         <div className="mt-3 flex flex-wrap justify-center gap-2">

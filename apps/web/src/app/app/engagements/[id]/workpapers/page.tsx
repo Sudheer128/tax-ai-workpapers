@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
-import type { ReproduceOut, RollForwardState, Template, Workpaper } from "@taxai/shared-ts";
+import type { EngagementTemplate, ReproduceOut, RollForwardState, Template, Workpaper } from "@taxai/shared-ts";
 import { ApiError, api, saveDownload } from "@/lib/api";
 import { useAction, useQuery } from "@/lib/hooks";
 import { useEngagement } from "@/lib/engagement";
@@ -12,7 +12,9 @@ import { ApprovalBanner, Badge, Button, Card, Empty, ErrorBox, Input, Loading, S
 export default function Workpapers() {
   const { engagement: e } = useEngagement();
   const { can } = useSession();
-  const templates = useQuery<Template[]>(() => api.workpapers.templates(), []);
+  // Suitable and ready templates come first; the rest say which documents they still need.
+  const templates = useQuery<EngagementTemplate[]>(() => api.workpapers.engagementTemplates(e.id), [e.id]);
+  const chosen = templates.data?.find((t) => t.code === (tpl || templates.data?.[0]?.code));
   const wps = useQuery<Workpaper[]>(() => api.workpapers.list(e.id), [e.id]);
   const [tpl, setTpl] = useState("");
   const [blocked, setBlocked] = useState<string[] | null>(null);
@@ -20,7 +22,7 @@ export default function Workpapers() {
   const gen = useAction(async () => {
     setBlocked(null);
     try {
-      const w = await api.workpapers.generate(e.id, tpl || templates.data?.[0]?.code || "");
+      const w = await api.workpapers.generate(e.id, chosen?.code || "");
       wps.setData((p) => [w, ...(p ?? [])]);
     } catch (x) {
       if (x instanceof ApiError && x.status === 409) { setBlocked(x.reasons.length ? x.reasons : [x.message]); return; }
@@ -32,16 +34,19 @@ export default function Workpapers() {
   return (
     <div className="space-y-5">
       {can("write") && (
-        <Card title="Generate workpaper (F-023, F-027)">
+        <Card title="Generate workpaper">
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-64 flex-1 text-sm">Template
               <Select className="mt-1" value={tpl} onChange={(ev) => setTpl(ev.target.value)}>
-                {(templates.data ?? []).map((t) => <option key={t.code} value={t.code}>{t.name} · v{t.version}{t.source === "marketplace" ? " (marketplace)" : ""}</option>)}
+                {(templates.data ?? []).map((t) => <option key={t.code} value={t.code}>{t.name} · v{t.version}{t.source === "marketplace" ? " (marketplace)" : ""}{!t.ready ? " — needs documents" : !t.applies ? " — other engagement type" : ""}</option>)}
               </Select>
             </label>
-            <Button onClick={() => gen.run()} busy={gen.busy} disabled={!templates.data?.length}>Generate Excel + PDF binder</Button>
+            <Button onClick={() => gen.run()} busy={gen.busy} disabled={!chosen?.ready}>Generate Excel + PDF binder</Button>
             <Link href="/app/settings/templates" className="text-sm text-brand underline">Build a template</Link>
           </div>
+          {chosen && !chosen.ready && <p className="mt-2 text-sm text-amber-900">This workpaper would be empty here. Upload: {chosen.missing.join(", ")}.</p>}
+          {chosen?.ready && chosen.empty_sections.length > 0 && <p className="mt-2 text-xs text-slate-600">Sections with no data yet: {chosen.empty_sections.join(", ")} (needs {chosen.missing.join(", ")}).</p>}
+          {chosen && !chosen.applies && <p className="mt-1 text-xs text-slate-600">Made for {chosen.engagement_types.map(humanize).join(", ")} engagements; this one is {humanize(e.engagement_type)}.</p>}
           <ErrorBox error={templates.error ?? gen.error} />
           {blocked && (
             <div role="alert" className="mt-3 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
@@ -92,7 +97,7 @@ function WorkpaperCard({ w, template, onChange }: { w: Workpaper; template?: Tem
           <Button onClick={() => dl.run("xlsx")} busy={dl.busy}>Excel workpaper ({label})</Button>
           <Button variant="secondary" onClick={() => dl.run("binder")} busy={dl.busy}>PDF binder ({label})</Button>
           <Button variant="secondary" onClick={() => dl.run("csv")} busy={dl.busy}>Exceptions CSV</Button>
-          <Button variant="ghost" onClick={() => reproduce.run()} busy={reproduce.busy} title="Regenerate from the frozen manifest and compare hashes (F-058)">Reproduce</Button>
+          <Button variant="ghost" onClick={() => reproduce.run()} busy={reproduce.busy} title="Regenerate from the frozen manifest and compare hashes">Reproduce</Button>
         </div>
         <ErrorBox error={dl.error ?? reproduce.error} />
         {repro && (

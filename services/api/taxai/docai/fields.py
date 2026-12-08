@@ -111,6 +111,15 @@ FIELD_SPECS: dict[str, list[FieldSpec]] = {
 del S
 
 
+# Generic label / value captures (`taxai.parsers.generic`): `other.<slug of label>`, never critical, never
+# reviewed, and left out of everything that totals, scores or exports typed fields.
+OTHER_PREFIX = "other."
+
+
+def is_other(key: str | None) -> bool:
+    return bool(key) and key.startswith(OTHER_PREFIX)
+
+
 def specs_for(doc_type: str | None) -> list[FieldSpec]:
     return FIELD_SPECS.get(doc_type or "", [])
 

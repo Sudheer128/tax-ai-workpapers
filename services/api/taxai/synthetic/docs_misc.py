@@ -1,4 +1,5 @@
 """Salary slip, rent receipt, capital-gains statement (PDF/CSV), incl. Hindi / bilingual variants."""
+import calendar
 import random
 from datetime import date, timedelta
 
@@ -11,11 +12,17 @@ MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "
                "November", "December"]
 
 
-def salary_slip_pdf(sc: Scenario, filename: str, *, bilingual: bool = False) -> SyntheticFile:
+def salary_slip_pdf(sc: Scenario, filename: str, *, bilingual: bool = False, month: tuple[int, int] | None = None,
+                    tds: int | None = None) -> SyntheticFile:
+    """Slip for `month` ((year, month); default the last month of the FY). `tds` overrides the month's TDS (a
+    planted difference against Form 16 / 26AS); deductions and net pay follow it, so the slip itself adds up."""
     _, end = fy_dates(sc.fy)
+    if month:
+        end = date(month[0], month[1], calendar.monthrange(*month)[1])
     p = sc.salary_parts
     gross = sc.monthly_gross
-    ded = p["pf"] + p["pt"] + sc.monthly_tds
+    tds = sc.monthly_tds if tds is None else tds
+    ded = p["pf"] + p["pt"] + tds
     b = PdfBuilder(title="Salary Slip", author=sc.employer.name, hindi=bilingual)
     bi = bilingual and b.hindi_font is not None
     L = (lambda hi, en: f"{hi} / {en}" if bi else en)
@@ -24,7 +31,7 @@ def salary_slip_pdf(sc: Scenario, filename: str, *, bilingual: bool = False) -> 
     b.heading(L("वेतन पर्ची", "Salary Slip") + f" - {MONTH_NAMES[end.month - 1]} {end.year}", size=10)
     b.kv([(L("कर्मचारी का नाम", "Employee Name"), sc.taxpayer.name), (L("कर्मचारी पैन", "Employee PAN"), sc.taxpayer.pan),
           ("Employee ID", f"EMP{sc.seed:03d}{len(sc.taxpayer.name):02d}"), (L("वेतन माह", "Pay Period"), f"{MONTH_NAMES[end.month - 1]} {end.year}"),
-          ("Paid Days", "31")], x_value=230)
+          ("Paid Days", str(end.day))], x_value=230)
     b.nl(4)
     b.line(L("आय", "Earnings"), bold=True)
     b.kv([(L("मूल वेतन", "Basic"), fmt_inr(p["basic"])), (L("मकान किराया भत्ता", "HRA"), fmt_inr(p["hra"])),
@@ -32,15 +39,17 @@ def salary_slip_pdf(sc: Scenario, filename: str, *, bilingual: bool = False) -> 
          x_value=330)
     b.line(L("कटौतियाँ", "Deductions"), bold=True)
     b.kv([(L("भविष्य निधि", "Provident Fund"), fmt_inr(p["pf"])), (L("व्यवसाय कर", "Professional Tax"), fmt_inr(p["pt"])),
-          (L("आयकर (टीडीएस)", "Income Tax (TDS)"), fmt_inr(sc.monthly_tds)), (L("कुल कटौती", "Total Deductions"), fmt_inr(ded))],
+          (L("आयकर (टीडीएस)", "Income Tax (TDS)"), fmt_inr(tds)), (L("कुल कटौती", "Total Deductions"), fmt_inr(ded))],
          x_value=330)
     b.nl(4)
     b.kv([(L("शुद्ध वेतन", "Net Pay"), fmt_inr(gross - ded))], x_value=330)
     truth = {"doc_type": "salary_slip", "format": "pdf", "language": "hi+en" if bi else "en", "fields": {
         "employer_name": sc.employer.name, "employee_name": sc.taxpayer.name, "employee_pan": sc.taxpayer.pan,
         "pay_period": f"{end.year}-{end.month:02d}", "basic": p["basic"], "hra": p["hra"], "special_allowance": p["special"],
-        "gross_earnings": gross, "provident_fund": p["pf"], "professional_tax": p["pt"], "tds": sc.monthly_tds,
-        "total_deductions": ded, "net_pay": gross - ded}, "transactions": []}
+        "gross_earnings": gross, "provident_fund": p["pf"], "professional_tax": p["pt"], "tds": tds,
+        "total_deductions": ded, "net_pay": gross - ded},
+        "transactions": [{"row_index": 0, "txn_date": end.isoformat(), "amount_paise": gross, "direction": "cr",
+                          "tax_paise": tds, "section": "192", "description": f"Salary {end.year}-{end.month:02d}"}]}
     if bilingual and not bi:
         truth["limitation"] = "no Devanagari font found; rendered in English only"
     return SyntheticFile(filename, b.finish(), "salary_slip", truth)
@@ -73,7 +82,9 @@ def rent_receipt_pdf(sc: Scenario, filename: str, *, hindi: bool = False) -> Syn
     truth = {"doc_type": "rent_receipt", "format": "pdf", "language": "hi" if hi else "en", "fields": {
         "receipt_no": no, "receipt_date": end.isoformat(), "tenant_name": sc.taxpayer.name, "rent_amount": amount,
         "period_from": start.isoformat(), "period_to": end.isoformat(), "property_address": addr,
-        "landlord_name": sc.landlord.name, "landlord_pan": sc.landlord.pan}, "transactions": []}
+        "landlord_name": sc.landlord.name, "landlord_pan": sc.landlord.pan},
+        "transactions": [{"row_index": 0, "txn_date": end.isoformat(), "amount_paise": amount, "direction": "dr",
+                          "reference": no}]}
     if hindi and not hi:
         truth["limitation"] = "no Devanagari font found; rendered with English labels"
     return SyntheticFile(filename, b.finish(), "rent_receipt", truth)

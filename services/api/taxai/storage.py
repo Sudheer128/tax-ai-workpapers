@@ -30,13 +30,14 @@ class LocalStore:
 
 
 class S3Store:
-    def __init__(self, bucket: str, endpoint: str | None):
+    def __init__(self, bucket: str, endpoint: str | None, sse: str = "aws:kms"):
         import boto3
         self.bucket = bucket
         self.s3 = boto3.client("s3", endpoint_url=endpoint)
+        self.extra = {"ServerSideEncryption": sse} if sse else {}
 
     def put(self, key: str, data: bytes) -> None:
-        self.s3.put_object(Bucket=self.bucket, Key=key, Body=encrypt_blob(data), ServerSideEncryption="aws:kms")
+        self.s3.put_object(Bucket=self.bucket, Key=key, Body=encrypt_blob(data), **self.extra)
 
     def get(self, key: str) -> bytes:
         return decrypt_blob(self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read())
@@ -52,9 +53,14 @@ def store():
     global _store
     if _store is None:
         s = get_settings()
-        _store = S3Store(s.s3_bucket, s.s3_endpoint) if s.storage_backend == "s3" else LocalStore(s.storage_dir)
+        _store = S3Store(s.s3_bucket, s.s3_endpoint, s.s3_sse) if s.storage_backend == "s3" else LocalStore(s.storage_dir)
     return _store
 
 
 def object_key(firm_id: uuid.UUID, kind: str, name: str | None = None) -> str:
     return f"{firm_id}/{kind}/{name or uuid.uuid4().hex}"
+
+
+def upload_chunk_key(firm_id: uuid.UUID, upload_id: uuid.UUID, n: int) -> str:
+    """Chunk n of a resumable upload (F-003)."""
+    return f"{firm_id}/uploads/{upload_id}/{n:06d}"

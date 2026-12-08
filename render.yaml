@@ -1,0 +1,46 @@
+# Render blueprint for the free hosted demo: API only (the web app is on Vercel, Postgres on Neon, files on R2).
+# Free plan: 512 MB, sleeps after ~15 min idle (first request then takes about a minute). No worker: jobs run
+# inline in the upload request. See docs/DEPLOY_FREE.md for the full steps and where each value comes from.
+services:
+  - type: web
+    name: taxai-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./services/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: TAXAI_ENV
+        value: demo            # not "dev" (secure cookies) and not "prod" (prod requires MFA and ClamAV)
+      - key: TAXAI_JOBS_INLINE
+        value: "true"
+      - key: TAXAI_MFA_DISABLED
+        value: "true"          # synthetic demo data only; remove before any real client data
+      - key: TAXAI_CLAMAV_REQUIRED
+        value: "false"
+      - key: TAXAI_STORAGE_BACKEND
+        value: s3
+      - key: TAXAI_S3_SSE
+        value: ""
+      - key: AWS_DEFAULT_REGION
+        value: auto
+      - key: TAXAI_DATABASE_URL        # Neon, role taxai_app: postgresql+psycopg://taxai_app:...@.../neondb?sslmode=require
+        sync: false
+      - key: TAXAI_OWNER_DATABASE_URL  # Neon, owner role (neondb_owner): same form
+        sync: false
+      - key: TAXAI_S3_ENDPOINT         # https://<account id>.r2.cloudflarestorage.com
+        sync: false
+      - key: TAXAI_S3_BUCKET
+        sync: false
+      - key: AWS_ACCESS_KEY_ID         # R2 API token access key
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: TAXAI_MASTER_KEY          # base64 of 32 random bytes; never the dev default
+        sync: false
+      - key: TAXAI_WEB_ORIGIN          # https://<project>.vercel.app
+        sync: false
+      - key: TAXAI_GEMINI_API_KEY      # optional: real AI answers (free Gemini key); offline rules otherwise
+        sync: false

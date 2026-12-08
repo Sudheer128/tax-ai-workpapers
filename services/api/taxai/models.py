@@ -105,6 +105,19 @@ class Client(Base):
     created_at: Mapped[datetime] = created()
 
 
+class ClientDataConsent(Base):
+    """Trust gate before real client data is uploaded (3-step journey, step 1): who confirmed the firm may process
+    this client's documents, when, and against which wording."""
+    __tablename__ = "client_data_consents"
+    id: Mapped[uuid.UUID] = pk()
+    firm_id: Mapped[uuid.UUID] = firm_fk()
+    client_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), index=True)
+    statement_version: Mapped[str] = mapped_column(String(20))
+    accepted_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    accepted_at: Mapped[datetime] = created()
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Entity(Base):
     """Legal entity / branch under a client. Hierarchy supports consolidation (F-030)."""
     __tablename__ = "entities"
@@ -160,6 +173,24 @@ class Document(Base):
     version_of: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     language: Mapped[str | None] = mapped_column(String(10))  # F-016
     quality_flags: Mapped[list] = mapped_column(JSONB, default=list)  # AI-09
+    created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    created_at: Mapped[datetime] = created()
+
+
+class UploadSession(Base):
+    """Resumable upload (F-003): the file arrives in encrypted chunks; `received` is the resume offset."""
+    __tablename__ = "upload_sessions"
+    id: Mapped[uuid.UUID] = pk()
+    firm_id: Mapped[uuid.UUID] = firm_fk()
+    engagement_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("engagements.id", ondelete="CASCADE"), index=True)
+    filename: Mapped[str] = mapped_column(String(400))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    received: Mapped[int] = mapped_column(BigInteger, default=0)
+    chunks: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str] = mapped_column(String(20), default="upload")
+    entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | complete | aborted
+    document_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = created()
 

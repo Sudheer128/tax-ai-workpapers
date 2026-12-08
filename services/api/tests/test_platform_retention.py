@@ -114,3 +114,21 @@ def test_F050_right_to_delete_client_data(app):
         assert n == 0, t
     assert cl.get("/v1/engagements").status_code == 403  # client portal account removed
     assert any(e["action"] == "privacy.client_erased" for e in a.get("/v1/audit").json())
+
+
+def test_F050_stale_resumable_uploads_lose_their_chunks(app):
+    from datetime import datetime, timedelta, timezone
+    from pathlib import Path
+
+    from taxai.config import get_settings
+    from taxai.retention.service import abort_stale_uploads
+    a = new_firm(app)
+    eid = new_engagement(a)["engagement"]["id"]
+    up = a.post(f"/v1/engagements/{eid}/uploads", json={"filename": "half.csv", "size_bytes": 100}).json()
+    a.put(f"/v1/uploads/{up['id']}/chunk", params={"offset": 0}, content=b"date,description,amount\n")
+    chunks = lambda: [p for p in Path(get_settings().storage_dir).rglob("*") if up["id"] in p.as_posix() and p.is_file()]  # noqa: E731
+    assert len(chunks()) == 1
+    with tsession(a.firm_id) as db:
+        assert abort_stale_uploads(db) == 0  # still fresh
+        assert abort_stale_uploads(db, datetime.now(timezone.utc) + timedelta(days=8)) == 1
+    assert not chunks() and a.get(f"/v1/uploads/{up['id']}").json()["status"] == "aborted"

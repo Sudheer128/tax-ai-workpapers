@@ -27,7 +27,7 @@ from taxai.docai import quality as qualitymod
 from taxai.docai import similarity
 from taxai.docai import text as textmod
 from taxai.docai.extract import EXTRACTOR, citation_valid, llm_extract
-from taxai.docai.fields import is_critical
+from taxai.docai.fields import is_critical, is_other
 from taxai.docai.models import DocAnomaly, DocInsight
 from taxai.models import AuditEvent, Client, Document, Engagement, ExtractedField, Firm, Page, Transaction
 from taxai.pipeline import stage
@@ -312,8 +312,8 @@ def confidence_routing(db, doc, state):
     pages_by_no = {p["page_no"]: p for p in state.get("pages") or []}
     reasons: dict[str, list[str]] = {}
     for f in fields:
-        if f.status in REVIEWED:
-            continue
+        if f.status in REVIEWED or is_other(f.field_key):
+            continue  # generic `other.*` captures are informational: never routed to review
         why = []
         has_value = any(v is not None for v in (f.value_text, f.value_paise, f.value_date))
         critical = f.critical or is_critical(doc.doc_type, f.field_key)

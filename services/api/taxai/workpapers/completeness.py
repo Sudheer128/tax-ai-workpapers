@@ -8,6 +8,7 @@ checklist item that is missing, or an engagement with no usable documents.
 """
 from __future__ import annotations
 
+from taxai.docai.fields import is_other
 from taxai.workpapers.engine import rupees
 
 WEIGHTS = {"evidence": 30, "matching": 25, "review": 25, "exceptions": 20}
@@ -15,7 +16,9 @@ CRITICAL_CAP = 50
 
 
 def score(snap: dict) -> dict:
-    fields, excs = snap["fields"], snap["exceptions"]
+    # generic `other.*` captures are informational and never reviewed: they must not move the review ratio
+    fields = [f for f in snap["fields"] if not is_other(f["field_key"])]
+    excs = snap["exceptions"]
     required = [i for i in snap["checklist"] if i["required"]]
     missing = [i for i in required if i["status"] == "missing"]
     reviewed = [f for f in fields if f["status"] in ("confirmed", "corrected")]

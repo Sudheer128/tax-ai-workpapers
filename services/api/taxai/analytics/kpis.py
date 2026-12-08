@@ -55,7 +55,7 @@ def evidence_coverage(db: Session) -> dict:
     f_total, f_ok = db.execute(select(func.count(), func.count().filter(
         ExtractedField.page_no.is_not(None), ExtractedField.bbox.is_not(None)))
         .where(ExtractedField.document_id.in_(doc_ids), ExtractedField.data_type == "money",
-               ExtractedField.status != "rejected")).one()
+               ExtractedField.status != "rejected", ExtractedField.field_key.notlike("other.%"))).one()
     t_total, t_ok = db.execute(select(func.count(), func.count().filter(
         Transaction.page_no.is_not(None), Transaction.bbox.is_not(None)))
         .where(Transaction.engagement_id.in_(engs), Transaction.superseded.is_(False))).one()

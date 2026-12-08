@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     storage_dir: str = "storage"
     s3_endpoint: str | None = None
     s3_bucket: str = "taxai-documents"
+    # Server-side encryption header for S3 puts; "" for S3-compatible stores without KMS (e.g. Cloudflare R2).
+    # Objects are envelope-encrypted by the app either way.
+    s3_sse: str = "aws:kms"
 
     clamav_host: str = "localhost"
     clamav_port: int = 3310
@@ -25,6 +28,9 @@ class Settings(BaseSettings):
 
     # Base64 32-byte key-encryption key. Stand-in for a KMS key in production.
     master_key: str = "ZGV2LW9ubHktbWFzdGVyLWtleS0zMi1ieXRlcy0hISE="
+    # Key rotation: retired master keys (comma-separated base64) kept only so older blobs still decrypt
+    # until `python -m taxai.rekey` has re-wrapped everything under master_key.
+    previous_master_keys: str = ""
 
     session_ttl_hours: int = 12
     # Local testing only: skip two-step login for everyone. Ignored when env == "prod".

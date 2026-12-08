@@ -1,7 +1,8 @@
 """F-031 / AI-05: Ask this engagement, with citations or explicit abstention.
 
-1. Retrieval: Postgres full-text search over `pages`, restricted to ONE engagement's non-rejected
-   documents (plus RLS on firm). Cross-client retrieval is impossible by construction.
+1. Retrieval: Postgres full-text search over `pages`, restricted to ONE engagement's reviewed (`ready`)
+   documents (plus RLS on firm). Cross-client retrieval is impossible by construction. Documents still
+   awaiting review are not searched; the answer says how many were skipped.
 2. Nothing relevant -> abstain WITHOUT calling a model.
 3. Top pages go to the model as citable documents (native citations).
 4. Post-check: every number in the answer must appear in a cited page; unsupported sentences are
@@ -10,12 +11,12 @@
 import re
 import uuid
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from taxai.ai import gateway, grounding
 from taxai.ai.gateway import AIResult
 from taxai.copilot.common import doc_text, text_document, user_text
-from taxai.models import ExtractedField
+from taxai.models import Document, ExtractedField
 
 NOT_FOUND = "NOT_FOUND"
 _QUANTITY = re.compile(r"\b(how much|how many|amount|total|value|sum)\b", re.I)
@@ -31,14 +32,14 @@ SYSTEM = (
     f"answer, reply with exactly: {NOT_FOUND}"
 )
 
-_EXCLUDED_STATUSES = ("rejected", "failed", "duplicate")
+_UNREVIEWED_STATUSES = ("uploaded", "processing", "needs_review")
 
 _SQL = text("""
 SELECT p.id, p.document_id, p.page_no, p.text, coalesce(d.generated_name, d.original_filename) AS name,
        ts_rank_cd(to_tsvector('english', p.text), to_tsquery('english', :q)) AS rank
 FROM pages p JOIN documents d ON d.id = p.document_id
 WHERE d.engagement_id = :eid AND p.firm_id = :fid AND d.firm_id = :fid
-  AND d.status NOT IN ('rejected', 'failed', 'duplicate')
+  AND d.status = 'ready'
   AND to_tsvector('english', p.text) @@ to_tsquery('english', :q)
 ORDER BY rank DESC, d.created_at, p.page_no
 LIMIT :k
@@ -69,14 +70,20 @@ def _field_for(db, document_id, page_no, cited: str) -> str | None:
     return None
 
 
+def _unreviewed(db, engagement_id: uuid.UUID) -> int:
+    return db.scalar(select(func.count(Document.id)).where(Document.engagement_id == engagement_id,
+                                                           Document.status.in_(_UNREVIEWED_STATUSES))) or 0
+
+
 def ask(db, firm_id: uuid.UUID, engagement_id: uuid.UUID, question: str) -> dict:
+    skipped = {"unreviewed_documents_skipped": _unreviewed(db, engagement_id)}
     pages, q_terms = retrieve(db, firm_id, engagement_id, question)
     if not pages or max(p["coverage"] for p in pages) < MIN_COVERAGE:
-        return _abstain("no relevant pages in this engagement", model_called=False)
+        return _abstain("no relevant pages in this engagement's reviewed documents", model_called=False, **skipped)
     docs = [text_document(f"{p['name']} - page {p['page_no']}", p["text"][:MAX_PAGE_CHARS]) for p in pages]
     res = gateway.complete(firm_id, "ask", system=SYSTEM, documents=docs, citations=True, db=db,
                            messages=[{"role": "user", "content": f"Question: {question}"}])
-    return verify_answer(db, res, pages)
+    return verify_answer(db, res, pages) | skipped
 
 
 def verify_answer(db, res: AIResult, pages: list[dict]) -> dict:
