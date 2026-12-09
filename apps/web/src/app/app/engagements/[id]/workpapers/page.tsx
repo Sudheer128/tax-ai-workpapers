@@ -14,9 +14,9 @@ export default function Workpapers() {
   const { can } = useSession();
   // Suitable and ready templates come first; the rest say which documents they still need.
   const templates = useQuery<EngagementTemplate[]>(() => api.workpapers.engagementTemplates(e.id), [e.id]);
+  const [tpl, setTpl] = useState("");
   const chosen = templates.data?.find((t) => t.code === (tpl || templates.data?.[0]?.code));
   const wps = useQuery<Workpaper[]>(() => api.workpapers.list(e.id), [e.id]);
-  const [tpl, setTpl] = useState("");
   const [blocked, setBlocked] = useState<string[] | null>(null);
   const base = `/app/engagements/${e.id}`;
   const gen = useAction(async () => {
