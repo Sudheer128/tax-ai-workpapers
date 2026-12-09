@@ -43,8 +43,11 @@ services:
     depends_on: { postgres: { condition: service_healthy }, redis: { condition: service_started } }
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/health')"]
-      interval: 10s
-      retries: 30
+      # Each check starts a Python process: keep it rare (costly on small servers), frequent only while starting.
+      interval: 120s
+      start_period: 300s
+      start_interval: 10s
+      retries: 3
 
   worker:
     build: { context: .., dockerfile: services/api/Dockerfile }
