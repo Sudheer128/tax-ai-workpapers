@@ -10,7 +10,8 @@ RUN npm ci --no-audit --no-fund
 COPY apps/web /app/apps/web
 ARG NEXT_PUBLIC_API_URL=same-origin
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
-RUN npm run build && npm prune --omit=dev
+# No "npm prune --omit=dev": next start loads next.config.ts, which needs the typescript dev dependency.
+RUN npm run build
 
 FROM node:22-alpine
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
