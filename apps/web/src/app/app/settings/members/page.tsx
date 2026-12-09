@@ -12,7 +12,7 @@ export default function Members() {
   const clients = useQuery<Client[]>(() => api.clients.list(), []);
   return (
     <>
-      <Card title="Members & roles (F-051)">
+      <Card title="Members & roles">
         {members.loading ? <Loading /> : members.error ? <ErrorBox error={members.error} /> : (
           <Table head={["Name", "Email", "Role", "Client"]} caption="Members">
             {(members.data ?? []).map((m) => <tr key={m.user_id}><td className={td}>{m.name}</td><td className={td}>{m.email}</td><td className={td}><Badge tone="blue">{ROLE_LABEL[m.role]}</Badge></td><td className={td}>{m.client_id ? clients.data?.find((c) => c.id === m.client_id)?.name ?? "—" : "—"}</td></tr>)}

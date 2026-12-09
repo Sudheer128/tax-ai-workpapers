@@ -33,7 +33,7 @@ export default function Checklist() {
 
   return (
     <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
-      <Card title="Document checklist (F-007)" actions={<span className="flex gap-2 text-xs"><Badge tone="red">{counts.missing} missing</Badge><Badge tone="green">{counts.received} received</Badge><Badge>{counts.waived} waived</Badge></span>}>
+      <Card title="Document checklist" actions={<span className="flex gap-2 text-xs"><Badge tone="red">{counts.missing} missing</Badge><Badge tone="green">{counts.received} received</Badge><Badge>{counts.waived} waived</Badge></span>}>
         <p className="mb-3 text-sm text-slate-700">Built from the template for <strong>{e.engagement_type.replace("_", " ")}</strong>, FY {e.financial_year} ({e.tax_law}). Items turn “received” when a matching document is processed.</p>
         {items.loading ? <Loading /> : items.error ? <ErrorBox error={items.error} /> : list.length === 0 ? <Empty title="No checklist items" /> : (
           <ul className="divide-y divide-slate-100">
@@ -45,7 +45,7 @@ export default function Checklist() {
 
       <div className="space-y-5">
         {can("write") && (
-          <Card title="Request documents from the client (F-006)">
+          <Card title="Request documents from the client">
             <p className="mb-2 text-sm text-slate-700">Tick missing items on the left, then send a secure request. The client sees only this request and their own documents.</p>
             <TextField label="Request title" value={title} onChange={(ev) => setTitle(ev.target.value)} />
             <Button className="mt-2" onClick={() => createReq.run()} busy={createReq.busy} disabled={!Object.values(picked).some(Boolean) || !title}>Create portal request ({Object.values(picked).filter(Boolean).length})</Button>
@@ -66,7 +66,7 @@ export default function Checklist() {
           ) : <p className="text-sm text-slate-600">Ask AI which gaps matter most for this engagement type and year.</p>}
         </Card>
         {can("write") && (
-          <Card title="Follow up with the client (F-043)">
+          <Card title="Follow up with the client">
             <p className="text-sm text-slate-700">Drafts a specific message from the open gaps. It goes to the outbox as a draft: <strong>nothing is sent without a person approving it</strong>.</p>
             <TextField label="Recipient email (optional if the client has a portal login)" type="email" value={recipient} onChange={(ev) => setRecipient(ev.target.value)} />
             <Button className="mt-2" variant="secondary" onClick={() => outreach.run()} busy={outreach.busy}>Draft follow-up message</Button>

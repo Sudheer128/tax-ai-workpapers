@@ -27,7 +27,7 @@ export default function Consolidation() {
   const base = `/app/engagements/${e.id}`;
   return (
     <div className="space-y-5">
-      <Card title="Consolidated entity / branch workpapers (F-030)" actions={can("write") && <Button onClick={() => run.run()} busy={run.busy}>Build consolidated pack</Button>}>
+      <Card title="Consolidated entity / branch workpapers" actions={can("write") && <Button onClick={() => run.run()} busy={run.busy}>Build consolidated pack</Button>}>
         <p className="mb-3 text-sm text-slate-700">Combines each entity’s ledger, applies intercompany eliminations as explicit rows with evidence, and lists every difference so it can be explained and traced. The result is a workpaper version (Draft until approved).</p>
         {entities.loading ? <Loading /> : entities.error ? <ErrorBox error={entities.error} /> : (
           <div className="flex flex-wrap gap-2">

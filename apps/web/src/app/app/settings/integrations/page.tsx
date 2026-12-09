@@ -48,7 +48,7 @@ function MappingBuilder() {
     q.setData((p) => [...(p ?? []), m]); setName("");
   });
   return (
-    <Card title="Excel / CSV import mappings (F-044)">
+    <Card title="Excel / CSV import mappings">
       <form className="space-y-3" onSubmit={(ev: FormEvent) => { ev.preventDefault(); void create.run(); }}>
         <div className="grid gap-3 sm:grid-cols-2">
           <TextField label="Mapping name" value={name} onChange={(ev) => setName(ev.target.value)} required placeholder="e.g. HDFC statement CSV" />

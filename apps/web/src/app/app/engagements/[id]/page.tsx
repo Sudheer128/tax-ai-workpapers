@@ -8,6 +8,7 @@ import { useEngagement } from "@/lib/engagement";
 import { useSession } from "@/lib/session";
 import { Badge, Button, Card, ErrorBox, Input, Loading, Select, Stat, Toggle, fmtDateTime, humanize } from "@/components/ui";
 import { DOC_TYPE_LABEL } from "@/lib/options";
+import { WorkBoard } from "@/components/work-board";
 
 export default function Overview() {
   const { engagement: e } = useEngagement();
@@ -17,9 +18,12 @@ export default function Overview() {
   const summary = useQuery<DocumentSummary>(() => api.documents.summary(e.id), [e.id]);
 
   return (
+    <div className="space-y-8">
+    <WorkBoard eid={e.id} />
+    <h2 className="sr-only">Details</h2>
     <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
       <div className="space-y-5">
-        <Card title="Evidence completeness (F-025)" actions={<span className="text-xs text-slate-600">The score cannot hide critical gaps: they are always listed.</span>}>
+        <Card title="Evidence completeness" actions={<span className="text-xs text-slate-600">The score cannot hide critical gaps: they are always listed.</span>}>
           {comp.loading ? <Loading /> : comp.error ? <ErrorBox error={comp.error} /> : comp.data && <CompletenessView c={comp.data} base={base} />}
         </Card>
         <Card title="Documents">
@@ -37,6 +41,7 @@ export default function Overview() {
         </Card>
       </div>
     </div>
+    </div>
   );
 }
 
@@ -49,7 +54,7 @@ function CompletenessView({ c, base }: { c: Completeness; base: string }) {
     <div className="space-y-4">
       <div className="flex items-center gap-4">
         <div className="relative h-20 w-20" role="img" aria-label={`Completeness ${Math.round(c.score)} percent`}>
-          <svg viewBox="0 0 36 36" className="h-20 w-20 -rotate-90"><circle cx="18" cy="18" r="15.9" fill="none" stroke="#e2e8f0" strokeWidth="3.5" /><circle cx="18" cy="18" r="15.9" fill="none" stroke={gaps.length ? "#b91c1c" : "var(--brand)"} strokeWidth="3.5" strokeDasharray={`${Math.max(0, Math.min(100, c.score))} 100`} pathLength={100} /></svg>
+          <svg viewBox="0 0 36 36" className="h-20 w-20 -rotate-90"><circle cx="18" cy="18" r="15.9" fill="none" stroke="var(--color-slate-200)" strokeWidth="3.5" /><circle cx="18" cy="18" r="15.9" fill="none" stroke={gaps.length ? "#b91c1c" : "var(--brand)"} strokeWidth="3.5" strokeDasharray={`${Math.max(0, Math.min(100, c.score))} 100`} pathLength={100} /></svg>
           <span className="num absolute inset-0 flex items-center justify-center text-lg font-semibold">{Math.round(c.score)}%</span>
         </div>
         <div className="grid flex-1 grid-cols-2 gap-2 sm:grid-cols-4">
@@ -103,7 +108,7 @@ function RollForward() {
   const act = useAction(async () => { setResult(await api.workpapers.rollForward(e.id, from)); await reload(); });
   const options = (all.data ?? []).filter((x) => x.id !== e.id && x.financial_year < e.financial_year);
   return (
-    <Card title="Roll forward from last year (F-026)">
+    <Card title="Roll forward from last year">
       <p className="mb-3 text-sm text-slate-700">Carries schedules, mappings and notes into this year as <strong>stale drafts</strong>. Old values stay marked stale until verified against current-year evidence.</p>
       <div className="flex flex-wrap gap-2">
         <label className="flex-1"><span className="sr-only">Prior engagement</span>
@@ -135,7 +140,7 @@ function ShareLinks() {
   });
   const revoke = useAction(async (id: string) => { await api.platform.revokeShareLink(id); await links.reload(); });
   return (
-    <Card title="Share a redacted summary (F-060)">
+    <Card title="Share a redacted summary">
       <p className="mb-3 text-sm text-slate-700">Creates a read-only exception summary with personal identifiers redacted. Links expire and can be revoked. Only share with explicit client permission.</p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="text-sm">Expires after (hours)

@@ -35,7 +35,7 @@ export default function Coding() {
   const pending = (shown ?? []).filter((r) => r.status === "pending");
 
   return (
-    <Card title={<span className="flex items-center gap-2">Transaction coding suggestions (F-035) <AiDraft /></span>}
+    <Card title={<span className="flex items-center gap-2">Transaction coding suggestions <AiDraft /></span>}
       actions={<Button onClick={() => load.run()} busy={load.busy}>Suggest codes for uncoded transactions</Button>}>
       <p className="mb-3 text-sm text-slate-700">Suggestions learn only from <strong>your firm’s</strong> past approved codings. Nothing is posted until a reviewer accepts it; you can correct codes in bulk before accepting.</p>
       <ErrorBox error={load.error ?? apply.error ?? existing.error} />

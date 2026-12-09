@@ -68,7 +68,7 @@ export function NewEngagementForm({ clients, defaultClientId, engagements, onCre
       </div>
       <TextField label="Name (optional)" value={name} onChange={(e) => setName(e.target.value)} placeholder={clientName ? `${clientName} — ${fy}` : ""} />
       {priors.length > 0 && (
-        <SelectField label="Prior-year engagement (for roll-forward)" value={prior} onChange={(e) => setPrior(e.target.value)} hint="Carried-forward items arrive as stale drafts until verified (F-026).">
+        <SelectField label="Prior-year engagement (for roll-forward)" value={prior} onChange={(e) => setPrior(e.target.value)} hint="Carried-forward items arrive as stale drafts until verified.">
           <option value="">None</option>
           {priors.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.financial_year})</option>)}
         </SelectField>

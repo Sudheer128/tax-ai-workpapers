@@ -54,7 +54,7 @@ export default function AiSettings() {
           </div>
         )}
       </Card>
-      <Card title="Evaluation harness (F-057)" actions={admin && <Button size="sm" variant="secondary" onClick={() => runEvals.run()} busy={runEvals.busy}>Run evals</Button>}>
+      <Card title="Evaluation harness" actions={admin && <Button size="sm" variant="secondary" onClick={() => runEvals.run()} busy={runEvals.busy}>Run evals</Button>}>
         <p className="mb-2 text-sm text-slate-700">Gold-set field accuracy, citation validity and hallucination checks. Releases are blocked when critical-field thresholds fail.</p>
         {evals.loading ? <Loading /> : evals.error ? (evals.error instanceof ApiError && evals.error.status === 404 ? <p className="text-sm text-slate-600">No eval runs yet.</p> : <ErrorBox error={evals.error} />) : evals.data && (
           <div className="space-y-2 text-sm">
@@ -85,7 +85,7 @@ function RoutesCard({ routes, admin }: { routes: ReturnType<typeof useQuery<AIRo
     setReason("");
   });
   return (
-    <Card title="Routing table (AI-12)">
+    <Card title="Routing table">
       <p className="mb-2 text-sm text-slate-700">Which approved providers handle each task, in order. A route is used only when approved and available; the offline rules engine is always the last fallback.</p>
       {routes.loading ? <Loading /> : routes.error ? <ErrorBox error={routes.error} /> : routes.data && (
         <Table head={["Task", "Effort / max tokens", "Configured routes", "Effective order"]} caption="AI routes">

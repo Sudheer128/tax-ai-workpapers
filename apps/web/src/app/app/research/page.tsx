@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { ResearchOut, ResearchSource } from "@taxai/shared-ts";
 import { api } from "@/lib/api";
 import { useAction, useQuery } from "@/lib/hooks";
@@ -25,10 +25,12 @@ export default function Research() {
   const [hist, setHist] = useState<{ q: string; ty: string; a: ResearchOut }[]>([]);
   const sources = useQuery<ResearchSource[]>(() => api.ai.researchSources(ty), [ty]);
   const ask = useAction(async () => { const a = await api.ai.research(q, ty); setHist((h) => [{ q, ty, a }, ...h]); setQ(""); });
+  // Questions typed into the search bar arrive as ?q=… and are pre-filled (not sent: research costs credits).
+  useEffect(() => { const v = new URLSearchParams(window.location.search).get("q"); if (v) setQ(v); }, []);
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Law & rule research (F-036)" subtitle="Answers cite the curated corpus (Acts, Rules, CBDT/CBIC circulars and notifications) with effective dates. Without a citation, the assistant abstains." />
+      <PageHeader title="Law & rule research" subtitle="Answers cite the curated corpus (Acts, Rules, CBDT/CBIC circulars and notifications) with effective dates. Without a citation, the assistant abstains." />
       <div role="note" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950">Research aid only — not legal or tax advice. A qualified professional must review before relying on it.</div>
       <div className="grid gap-5 xl:grid-cols-[3fr_2fr]">
         <Card title="Ask">

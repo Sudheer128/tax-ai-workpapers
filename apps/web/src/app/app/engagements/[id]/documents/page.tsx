@@ -85,7 +85,7 @@ function DocRow({ d, canWrite, onChange, expanded, onToggle, original }: { d: Do
         {d.error && <p className="mt-1 text-xs text-red-700">{d.error}</p>}
         {d.status === "duplicate" && (
           <div className="mt-2 rounded border border-violet-300 bg-violet-50 p-2 text-xs text-violet-950">
-            <p>Exact duplicate of <strong>{original?.generated_name ?? original?.original_filename ?? "an earlier file"}</strong>. It is not processed or posted until you decide (F-013).</p>
+            <p>Exact duplicate of <strong>{original?.generated_name ?? original?.original_filename ?? "an earlier file"}</strong>. It is not processed or posted until you decide.</p>
             {canWrite && <div className="mt-1 flex flex-wrap gap-1">
               <Button size="sm" variant="secondary" onClick={() => dup.run("discard")} busy={dup.busy}>Discard duplicate</Button>
               <Button size="sm" variant="secondary" onClick={() => dup.run("supersede")} busy={dup.busy}>Replace older version</Button>

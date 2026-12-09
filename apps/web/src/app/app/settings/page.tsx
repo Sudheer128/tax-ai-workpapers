@@ -24,7 +24,7 @@ export default function SecuritySettings() {
           {me.user.mfa_enabled ? <Badge tone="green">Two-factor authentication on</Badge> : <><Badge tone="red">Two-factor authentication off</Badge><Link className="font-medium text-brand underline" href="/mfa?mode=enroll&next=/app/settings">Set up now</Link></>}
         </div>
       </Card>
-      <Card title="Firm security (F-039, F-050, F-051)">
+      <Card title="Firm security">
         {!admin && <p className="mb-2 text-sm text-slate-600">Only a firm admin can change these.</p>}
         <div className="divide-y divide-slate-100">
           <Toggle label="Require two-factor authentication for everyone" description="Members must enrol an authenticator app before using the workspace." checked={settings.require_mfa !== false} disabled={!admin || save.busy} onChange={(v) => save.run({ require_mfa: v })} />

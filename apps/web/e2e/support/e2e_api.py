@@ -57,6 +57,8 @@ def serve(port: int, web_origin: str) -> None:
         "TAXAI_OWNER_DATABASE_URL": f"{OWNER}/{name}",
         "TAXAI_JOBS_INLINE": "true",
         "TAXAI_AI_PROVIDER": "offline",
+        # The suite enrols MFA; a developer's services/api/.env may switch it off for manual testing.
+        "TAXAI_MFA_DISABLED": "false",
         "TAXAI_STORAGE_DIR": tempfile.mkdtemp(prefix="taxai-e2e-store-"),
         "TAXAI_CLAMAV_REQUIRED": os.environ.get("TAXAI_CLAMAV_REQUIRED", "false"),
         "TAXAI_WEB_ORIGIN": web_origin,

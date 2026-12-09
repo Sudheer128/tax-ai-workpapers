@@ -44,7 +44,7 @@ export default function Scenarios() {
   );
   return (
     <div className="grid gap-5 xl:grid-cols-[1fr_2fr]">
-      <Card title="What-if scenario (F-037)">
+      <Card title="What-if scenario">
         <p className="mb-3 text-sm text-slate-700">Computes tax deterministically from <strong>verified figures</strong> in this engagement; anything you enter overrides them as an assumption. Compares old and new regimes for FY {e.financial_year} ({e.tax_law}).</p>
         <form className="space-y-3" onSubmit={submit}>
           <h3 className="text-sm font-semibold">Income (leave blank to use the engagement's verified figures)</h3>

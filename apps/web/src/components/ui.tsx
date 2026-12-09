@@ -20,7 +20,7 @@ export function Button({ variant = "primary", size = "md", busy, className, chil
   const sz = size === "sm" ? "px-2.5 py-1 text-xs" : size === "lg" ? "px-5 py-3 text-base" : "px-3.5 py-2 text-sm";
   return (
     <button {...rest} disabled={disabled || busy} aria-busy={busy || undefined}
-      className={cx("inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition disabled:cursor-not-allowed disabled:opacity-50", VARIANTS[variant], sz, className)}>
+      className={cx("inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold transition disabled:cursor-not-allowed disabled:opacity-50", VARIANTS[variant], sz, className)}>
       {busy && <Spinner className="h-3.5 w-3.5" />}
       {children}
     </button>
@@ -28,7 +28,7 @@ export function Button({ variant = "primary", size = "md", busy, className, chil
 }
 export function ButtonLink({ href, variant = "primary", className, children, size = "md" }: { href: string; variant?: Variant; className?: string; children: ReactNode; size?: "sm" | "md" | "lg" }) {
   const sz = size === "sm" ? "px-2.5 py-1 text-xs" : size === "lg" ? "px-5 py-3 text-base" : "px-3.5 py-2 text-sm";
-  return <Link href={href} className={cx("inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition", VARIANTS[variant], sz, className)}>{children}</Link>;
+  return <Link href={href} className={cx("inline-flex items-center justify-center gap-1.5 rounded-lg font-semibold transition", VARIANTS[variant], sz, className)}>{children}</Link>;
 }
 
 export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
@@ -38,14 +38,14 @@ export function Spinner({ className = "h-4 w-4" }: { className?: string }) {
 // ─── Layout ───
 export function Card({ title, actions, children, className, id }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; id?: string }) {
   return (
-    <section id={id} className={cx("rounded-lg border border-slate-200 bg-white shadow-sm", className)} aria-label={typeof title === "string" ? title : undefined}>
+    <section id={id} className={cx("rounded-2xl border border-slate-200 bg-white", className)} aria-label={typeof title === "string" ? title : undefined}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
-          {title && <h2 className="text-sm font-semibold text-slate-900">{title}</h2>}
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
+          {title && <h2 className="font-display text-[15px] font-bold text-slate-900">{title}</h2>}
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}
-      <div className="p-4">{children}</div>
+      <div className="p-5">{children}</div>
     </section>
   );
 }
@@ -53,7 +53,7 @@ export function PageHeader({ title, subtitle, actions }: { title: ReactNode; sub
   return (
     <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
+        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-slate-600">{subtitle}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
@@ -123,7 +123,7 @@ export function Field({ label, hint, error, children, htmlFor }: { label: ReactN
     </div>
   );
 }
-const inputCls = "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 disabled:bg-slate-50";
+const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-500 disabled:bg-slate-50";
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) { return <input {...props} className={cx(inputCls, props.className)} />; }
 export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) { return <select {...props} className={cx(inputCls, props.className)} />; }
 export function Textarea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) { return <textarea {...props} className={cx(inputCls, props.className)} />; }
@@ -197,8 +197,8 @@ export function Stat({ label, value, href, tone, hint }: { label: string; value:
   const color = tone === "red" ? "text-red-700" : tone === "amber" ? "text-amber-800" : tone === "green" ? "text-emerald-700" : "text-slate-900";
   const inner = <><p className="text-xs font-medium uppercase tracking-wide text-slate-600">{label}</p><p className={cx("num mt-1 text-2xl font-semibold", color)}>{value}</p>{hint && <p className="mt-0.5 text-xs text-slate-600">{hint}</p>}</>;
   return href
-    ? <Link href={href} className="block rounded-lg border border-slate-200 bg-white p-4 shadow-sm hover:border-brand" title={`Open the items behind “${label}”`}>{inner}</Link>
-    : <div className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm">{inner}</div>;
+    ? <Link href={href} className="block rounded-xl border border-slate-200 bg-white p-4 hover:border-brand" title={`Open the items behind “${label}”`}>{inner}</Link>
+    : <div className="rounded-xl border border-slate-200 bg-white p-4">{inner}</div>;
 }
 
 // ─── Table ───
@@ -226,13 +226,13 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   }, [open]);
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title}
-      className={cx("m-auto w-[min(96vw,var(--w))] rounded-lg border border-slate-200 p-0 shadow-xl backdrop:bg-slate-900/50")}
+      className={cx("m-auto w-[min(96vw,var(--w))] rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-[#0a1f44]/60")}
       style={{ ["--w" as string]: wide ? "1100px" : "560px" }}>
       {open && (
         <div>
           <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
             <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-            <button onClick={onClose} className="rounded p-1 text-slate-600 hover:bg-slate-100" aria-label="Close dialog">✕</button>
+            <button onClick={onClose} className="rounded p-1 text-slate-600 hover:bg-slate-100" aria-label="Close dialog"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button>
           </div>
           <div className="max-h-[80vh] overflow-y-auto p-4">{children}</div>
         </div>

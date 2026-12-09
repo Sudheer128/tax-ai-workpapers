@@ -29,7 +29,7 @@ export default function ClientDetail({ params }: { params: Promise<{ id: string 
       <Card title="Engagements">
         {engagements.loading ? <Loading /> : engagements.error ? <ErrorBox error={engagements.error} /> : (engagements.data ?? []).length === 0 ? <Empty title="No engagements for this client" /> : <EngagementTable items={engagements.data!} clients={[client]} />}
       </Card>
-      <Card title="Entities" actions={<span className="text-xs text-slate-600">Branches and subsidiaries are used for consolidation (F-030).</span>}>
+      <Card title="Entities" actions={<span className="text-xs text-slate-600">Branches and subsidiaries are used for consolidation.</span>}>
         {entities.loading ? <Loading /> : entities.error ? <ErrorBox error={entities.error} /> : (
           <Table head={["Name", "Kind", "Parent", "PAN", "GSTIN", "TAN"]} caption="Entities">
             {(entities.data ?? []).map((e) => <tr key={e.id}><td className={td}>{e.name}</td><td className={td}><Badge>{e.kind}</Badge></td><td className={td}>{entities.data?.find((p) => p.id === e.parent_id)?.name ?? "—"}</td><td className={`${td} font-mono`}>{e.pan ?? "—"}</td><td className={`${td} font-mono`}>{e.gstin ?? "—"}</td><td className={`${td} font-mono`}>{e.tan ?? "—"}</td></tr>)}

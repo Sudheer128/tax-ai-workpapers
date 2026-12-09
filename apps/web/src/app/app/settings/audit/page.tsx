@@ -17,7 +17,7 @@ export default function Audit() {
   const members = useMembers();
   const rows = (q.data ?? []).filter((a) => !text || a.action.includes(text) || a.entity_type.includes(text));
   return (
-    <Card title="Audit log (F-040)" actions={<span className="text-xs text-slate-600">Append-only. Shows the latest 500 events.</span>}>
+    <Card title="Audit log" actions={<span className="text-xs text-slate-600">Append-only. Shows the latest 500 events.</span>}>
       <form className="mb-3 flex flex-wrap items-end gap-2" onSubmit={(ev) => { ev.preventDefault(); setApplied({ entity_type: entityType, entity_id: entityId }); }}>
         <label className="text-sm">Entity type<Input className="mt-1 w-40" value={entityType} onChange={(ev) => setEntityType(ev.target.value)} placeholder="document" /></label>
         <label className="text-sm">Entity id<Input className="mt-1 w-72" value={entityId} onChange={(ev) => setEntityId(ev.target.value)} /></label>

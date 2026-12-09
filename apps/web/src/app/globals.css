@@ -1,28 +1,146 @@
 @import "tailwindcss";
 
-/* Tenant theme (F-056): --brand is overridden at runtime from firm.theme.primary_color. */
+/* `dark:` utilities follow the app's own theme switch, not only the OS setting. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/*
+ * Design "E · Command Center" tokens.
+ * --brand is the tenant colour (F-056), overridden at runtime from firm.theme.primary_color.
+ * --brand-ui is what the UI paints with: the brand itself in light mode, a lightened brand in dark mode,
+ * so any tenant colour stays readable on dark surfaces.
+ */
 :root {
-  --brand: #1f4f8a;
+  --brand: #2563eb;
+  --brand-ui: var(--brand);
   --brand-ink: #ffffff;
+
+  --page: #eef2f8;        /* page background */
+  --ink: #0a1f44;         /* body text */
+  --band: #0a1f44;        /* navy header band */
+  --band-2: #14305f;      /* inputs / raised controls on the band */
+  --band-line: #2c4675;   /* borders on the band */
+  --band-muted: #a9b8d6;  /* secondary text on the band */
+  --paper: #ffffff;       /* scanned/PDF pages always look like paper */
 }
 
 @theme inline {
-  --color-brand: var(--brand);
+  --color-brand: var(--brand-ui);
   --color-brand-ink: var(--brand-ink);
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --color-page: var(--page);
+  --color-ink: var(--ink);
+  --color-band: var(--band);
+  --color-band-2: var(--band-2);
+  --color-band-line: var(--band-line);
+  --color-band-muted: var(--band-muted);
+  --color-paper: var(--paper);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif;
+  --font-display: var(--font-space), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Menlo, Consolas, monospace;
+}
+
+/*
+ * Dark theme. Screens are written with Tailwind's stock palettes (slate, blue, amber…), so dark mode
+ * re-maps those scales: light shades become dark tints and dark shades become light text colours.
+ * Every existing screen therefore switches without per-component dark: classes.
+ */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --brand-ui: color-mix(in oklab, var(--brand) 62%, #ffffff);
+  --brand-ink: #06122b;
+  --page: #070d1a;
+  --ink: #e6edf8;
+  --band: #0b1730;
+  --band-2: #16243f;
+  --band-line: #22345a;
+  --band-muted: #9aabc8;
+  --paper: #e9e6df;
+
+  --color-white: #101c33;
+  --color-black: #ffffff;
+
+  --color-slate-50: #0c1528;
+  --color-slate-100: #16243f;
+  --color-slate-200: #22345a;
+  --color-slate-300: #2a3e66;
+  --color-slate-400: #50648a;
+  --color-slate-500: #7385a6;
+  --color-slate-600: #9aabc8;
+  --color-slate-700: #b6c3da;
+  --color-slate-800: #d3dceb;
+  --color-slate-900: #e6edf8;
+  --color-slate-950: #f2f6fc;
+
+  --color-red-50: #2a1215;
+  --color-red-100: #3a1618;
+  --color-red-200: #5c1f22;
+  --color-red-300: #7f2a2c;
+  --color-red-400: #f87171;
+  --color-red-600: #f87171;
+  --color-red-700: #fca5a5;
+  --color-red-800: #fecaca;
+  --color-red-900: #fee2e2;
+  --color-red-950: #fff1f1;
+
+  --color-amber-50: #2a2008;
+  --color-amber-100: #3a2c0a;
+  --color-amber-200: #5a440f;
+  --color-amber-300: #7a5c14;
+  --color-amber-600: #fbbf24;
+  --color-amber-700: #fcd34d;
+  --color-amber-800: #fde68a;
+  --color-amber-900: #fef3c7;
+  --color-amber-950: #fffbeb;
+
+  --color-yellow-50: #2a2508;
+  --color-yellow-100: #3a320a;
+  --color-yellow-200: #5a4d0f;
+  --color-yellow-300: #7a6a14;
+  --color-yellow-700: #fde047;
+  --color-yellow-800: #fef08a;
+  --color-yellow-900: #fef9c3;
+
+  --color-emerald-50: #0b2a1e;
+  --color-emerald-100: #0f3627;
+  --color-emerald-200: #165038;
+  --color-emerald-300: #1e6b4a;
+  --color-emerald-600: #34d399;
+  --color-emerald-700: #6ee7b7;
+  --color-emerald-800: #a7f3d0;
+  --color-emerald-900: #d1fae5;
+  --color-emerald-950: #ecfdf5;
+
+  --color-blue-50: #0f2142;
+  --color-blue-100: #13284d;
+  --color-blue-200: #1d3a6b;
+  --color-blue-300: #2a4f8f;
+  --color-blue-600: #7ab0ff;
+  --color-blue-700: #93c5fd;
+  --color-blue-800: #bfdbfe;
+  --color-blue-900: #dbeafe;
+  --color-blue-950: #eff6ff;
+
+  --color-violet-50: #1f1638;
+  --color-violet-100: #2a1e4b;
+  --color-violet-200: #3b2a6b;
+  --color-violet-300: #503a8f;
+  --color-violet-400: #8b6fe0;
+  --color-violet-600: #b79cff;
+  --color-violet-700: #c4b5fd;
+  --color-violet-800: #ddd6fe;
+  --color-violet-900: #ede9fe;
+  --color-violet-950: #f5f3ff;
 }
 
 html { color-scheme: light; }
 body {
-  background: #f6f7f9;
-  color: #0f172a;
+  background: var(--page);
+  color: var(--ink);
   font-feature-settings: "tnum" 1; /* tabular figures for accounting columns */
 }
 
 /* Visible, consistent keyboard focus everywhere. */
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 2px solid var(--brand);
+  outline: 2px solid var(--brand-ui);
   outline-offset: 2px;
   border-radius: 4px;
 }

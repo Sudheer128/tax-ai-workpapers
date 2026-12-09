@@ -21,7 +21,7 @@ export default function BrandingSettings() {
   const domainOk = !f.custom_domain || /^(?!-)[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(f.custom_domain);
 
   return (
-    <Card title="Branding & custom domain (F-056)">
+    <Card title="Branding & custom domain">
       {q.loading ? <Loading /> : q.error ? <ErrorBox error={q.error} /> : (
         <div className="grid gap-6 lg:grid-cols-2">
           <form className="space-y-3" onSubmit={(ev: FormEvent) => { ev.preventDefault(); void save.run(); }}>

@@ -43,7 +43,7 @@ export async function signupFirm(page: Page, firm: string, name: string) {
   await page.waitForURL(/\/mfa/);
   const secret = await enrolMfa(page);
   await page.waitForURL(/\/app$/);
-  await expect(page.getByRole("heading", { name: /Good day/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /What do you want to get done/ })).toBeVisible();
   return { email, secret };
 }
 

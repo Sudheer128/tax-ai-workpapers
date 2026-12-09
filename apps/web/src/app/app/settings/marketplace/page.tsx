@@ -11,7 +11,7 @@ export default function Marketplace() {
   const q = useQuery<MarketplaceTemplate[]>(() => api.workpapers.marketplace(), []);
   const review = useAction(async (id: string, decision: "approve" | "reject") => { const t = await api.workpapers.reviewMarketplace(id, decision); q.setData((p) => (p ?? []).map((x) => (x.id === id ? { ...x, ...t } : x))); });
   return (
-    <Card title="Template marketplace (F-063)">
+    <Card title="Template marketplace">
       <p className="mb-3 text-sm text-slate-700">Specialist workpaper templates. They are declarative (no executable code), versioned, and reviewed before they can be used. Approved templates appear in every engagement’s workpaper list.</p>
       <ErrorBox error={review.error} />
       {q.loading ? <Loading /> : q.error ? <ErrorBox error={q.error} /> : (q.data ?? []).length === 0 ? <Empty title="No marketplace templates yet">Build one in the template builder and submit it for review.</Empty> : (

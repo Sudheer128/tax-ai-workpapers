@@ -22,7 +22,7 @@ export default function Tasks() {
 
   return (
     <div className="grid gap-5 xl:grid-cols-[2fr_1fr]">
-      <Card title="Tasks (F-041)" actions={<label className="text-sm"><span className="sr-only">Filter tasks</span><Select value={filter} onChange={(ev) => setFilter(ev.target.value as typeof filter)} className="w-36"><option value="open">Open</option><option value="overdue">Overdue</option><option value="mine">Mine</option><option value="all">All</option></Select></label>}>
+      <Card title="Tasks" actions={<label className="text-sm"><span className="sr-only">Filter tasks</span><Select value={filter} onChange={(ev) => setFilter(ev.target.value as typeof filter)} className="w-36"><option value="open">Open</option><option value="overdue">Overdue</option><option value="mine">Mine</option><option value="all">All</option></Select></label>}>
         <ErrorBox error={toggle.error} />
         {tasks.loading ? <Loading /> : tasks.error ? <ErrorBox error={tasks.error} /> : list.length === 0 ? <Empty title="No tasks match" /> :
           <TaskTable items={list} memberName={(id) => memberName(members.data, id)} onToggle={can("write") ? (t) => void toggle.run(t) : undefined} />}

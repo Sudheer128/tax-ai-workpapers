@@ -54,7 +54,7 @@ function ExcelImport() {
   const run = useAction(async () => { setRes(await api.integ.runImport(e.id, mapping, doc)); await runs.reload(); });
   const sheets = (docs.data ?? []).filter((d) => /\.(csv|xlsx)$/i.test(d.original_filename));
   return (
-    <Card title="Excel / CSV import (F-044)">
+    <Card title="Excel / CSV import">
       <p className="mb-3 text-sm text-slate-700">Map columns once, reuse the mapping. Imports never overwrite existing rows; totals are reconciled against the source file.</p>
       {maps.loading ? <Loading /> : (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -87,7 +87,7 @@ function Exports() {
     saveDownload({ blob: new Blob([JSON.stringify(itr.itr, null, 2)], { type: "application/json" }), filename: `itr1-${e.financial_year}-DRAFT.json`, contentType: "application/json" }, "itr.json");
   }
   return (
-    <Card title="Exports (F-044, F-045, F-047)">
+    <Card title="Exports">
       <div className="space-y-3 text-sm">
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => dl.run("csv")} busy={dl.busy}>Transactions CSV</Button>
@@ -197,7 +197,7 @@ function Inbox() {
   const items = useQuery<InboundItem[]>(() => api.integ.inboundItems(e.id), [e.id]);
   const rotate = useAction(async () => q.setData(await api.integ.rotateInboxAddress(e.id)));
   return (
-    <Card title="Email forwarding inbox (F-008)">
+    <Card title="Email forwarding inbox">
       <p className="mb-2 text-sm text-slate-700">Forward client emails with attachments to this engagement’s private address. Duplicates and files that look like a different client are held for you, never silently assigned.</p>
       {q.loading ? <Loading /> : q.error ? <ErrorBox error={q.error} /> : q.data && (
         <div className="flex flex-wrap items-center gap-2">
