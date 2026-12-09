@@ -10,6 +10,14 @@ if ! command -v docker >/dev/null; then
   curl -fsSL https://get.docker.com | sudo sh
   sudo usermod -aG docker "$USER" || true
 fi
+# Small servers (e.g. the 1 GB VM.Standard.E2.1.Micro) need swap to build and run everything.
+mem_mb=$(awk '/MemTotal/ {print int($2/1024)}' /proc/meminfo)
+if [ "$mem_mb" -lt 4000 ] && ! swapon --show | grep -q /swapfile; then
+  echo ">> ${mem_mb} MB memory: adding 4 GB swap"
+  sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+  grep -q /swapfile /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
 DOCKER="docker"; docker info >/dev/null 2>&1 || DOCKER="sudo docker"
 
 # Oracle's Ubuntu images block everything but SSH in iptables, on top of the cloud security list.
